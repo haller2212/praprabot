@@ -1,0 +1,66 @@
+spring:
+  application:
+    name: praprabot
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/praprabot}
+    username: ${DB_USERNAME:praprabot}
+    password: ${DB_PASSWORD:praprabot}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+        default_batch_fetch_size: 32
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  threads:
+    virtual:
+      enabled: true
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+
+app:
+  game:
+    timezone: ${APP_GAME_TIMEZONE:Europe/Moscow}
+    first-event-start: ${APP_GAME_FIRST_EVENT_START:}
+    max-positive-preferences: ${APP_GAME_MAX_POSITIVE_PREFERENCES:3}
+    max-negative-preferences: ${APP_GAME_MAX_NEGATIVE_PREFERENCES:3}
+    early-matching-enabled: ${APP_GAME_EARLY_MATCHING_ENABLED:false}
+  telegram:
+    enabled: ${TELEGRAM_ENABLED:false}
+    bot-token: ${TELEGRAM_BOT_TOKEN:}
+    username: ${TELEGRAM_BOT_USERNAME:}
+    admin-ids: ${TELEGRAM_ADMIN_IDS:}
+    poll-timeout: ${TELEGRAM_POLL_TIMEOUT:25s}
+    poll-interval: ${TELEGRAM_POLL_INTERVAL:1s}
+  scheduler:
+    tick-interval: ${APP_SCHEDULER_TICK_INTERVAL:20s}
+    outbox-batch-size: 50
+    outbox-max-attempts: 5
+    outbox-retry-delay: 30s
+
+logging:
+  level:
+    root: INFO
+    seraphim.dev.praprabot: INFO
+    org.hibernate.SQL: WARN
