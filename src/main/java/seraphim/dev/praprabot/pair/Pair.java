@@ -102,6 +102,14 @@ public class Pair {
         return status == PairStatus.PENDING || status == PairStatus.CONFIRMED;
     }
 
+    public boolean isPending() {
+        return status == PairStatus.PENDING;
+    }
+
+    public boolean isConfirmed() {
+        return status == PairStatus.CONFIRMED;
+    }
+
     public void confirm(Instant now) {
         this.status = PairStatus.CONFIRMED;
         this.confirmedAt = now;
@@ -117,6 +125,9 @@ public class Pair {
 
     @Override
     public boolean equals(Object other) {
+        if (this == other) {
+            return true;
+        }
         return other instanceof Pair pair && id != null && Objects.equals(id, pair.id);
     }
 

@@ -1,6 +1,10 @@
 package seraphim.dev.praprabot.event;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.Collection;
@@ -22,4 +26,11 @@ public interface EventRepository extends JpaRepository<GameEvent, Long> {
             Instant registrationOpenAt, Instant startAt, EventStatus status);
 
     List<GameEvent> findByStatusIn(Collection<EventStatus> statuses);
+
+    /**
+     * Блокировка строки события для переходов этапов и конкурентных действий.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select e from GameEvent e where e.id = :eventId")
+    Optional<GameEvent> findByIdForUpdate(@Param("eventId") long eventId);
 }

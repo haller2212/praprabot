@@ -69,6 +69,9 @@ public class PairRestriction {
 
     @Override
     public boolean equals(Object other) {
+        if (this == other) {
+            return true;
+        }
         return other instanceof PairRestriction restriction
                 && id != null
                 && Objects.equals(id, restriction.id);

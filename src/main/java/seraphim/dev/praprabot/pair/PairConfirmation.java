@@ -71,6 +71,9 @@ public class PairConfirmation {
 
     @Override
     public boolean equals(Object other) {
+        if (this == other) {
+            return true;
+        }
         return other instanceof PairConfirmation confirmation
                 && id != null
                 && Objects.equals(id, confirmation.id);

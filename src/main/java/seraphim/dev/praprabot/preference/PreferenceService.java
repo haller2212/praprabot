@@ -75,6 +75,7 @@ public class PreferenceService {
         negative.forEach(targetId ->
                 entities.add(new Preference(event.getId(), user.getId(), targetId, PreferenceValue.NEGATIVE, now)));
         preferences.saveAll(entities);
+        participant.markPreferencesSubmitted(now);
 
         log.info("Предпочтения сохранены: eventId={}, userId={}, positive={}, negative={}",
                 event.getId(), user.getId(), positive.size(), negative.size());

@@ -91,6 +91,9 @@ public class GameEvent {
 
     @Override
     public boolean equals(Object other) {
+        if (this == other) {
+            return true;
+        }
         return other instanceof GameEvent event && id != null && Objects.equals(id, event.id);
     }
 

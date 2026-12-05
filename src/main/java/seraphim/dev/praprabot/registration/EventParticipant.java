@@ -60,6 +60,13 @@ public class EventParticipant {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    /**
+     * Момент последнего сохранения предпочтений участником. Null — участник
+     * ещё не отправлял предпочтения (в том числе «пустые»).
+     */
+    @Column(name = "preferences_submitted_at")
+    private Instant preferencesSubmittedAt;
+
     public EventParticipant(GameEvent event, User user, PrioritySource prioritySource, Instant now) {
         this.event = event;
         this.user = user;
@@ -78,10 +85,28 @@ public class EventParticipant {
         this.status = ParticipantStatus.CANCELLED;
         this.priority = false;
         this.prioritySource = null;
+        this.preferencesSubmittedAt = null;
         this.updatedAt = now;
     }
 
     public void reactivate(Instant now) {
+        this.status = ParticipantStatus.REGISTERED;
+        this.updatedAt = now;
+    }
+
+    public boolean hasSubmittedPreferences() {
+        return preferencesSubmittedAt != null;
+    }
+
+    public void markPreferencesSubmitted(Instant now) {
+        this.preferencesSubmittedAt = now;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Возвращает участника в пул свободных после роспуска пары.
+     */
+    public void free(Instant now) {
         this.status = ParticipantStatus.REGISTERED;
         this.updatedAt = now;
     }
@@ -108,6 +133,9 @@ public class EventParticipant {
 
     @Override
     public boolean equals(Object other) {
+        if (this == other) {
+            return true;
+        }
         return other instanceof EventParticipant participant && id != null && Objects.equals(id, participant.id);
     }
 

@@ -79,6 +79,9 @@ public class User {
 
     @Override
     public boolean equals(Object other) {
+        if (this == other) {
+            return true;
+        }
         return other instanceof User user && id != null && Objects.equals(id, user.id);
     }
 

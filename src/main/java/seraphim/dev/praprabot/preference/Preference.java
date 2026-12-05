@@ -63,6 +63,9 @@ public class Preference {
 
     @Override
     public boolean equals(Object other) {
+        if (this == other) {
+            return true;
+        }
         return other instanceof Preference preference && id != null && Objects.equals(id, preference.id);
     }
 
