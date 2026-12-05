@@ -1,0 +1,13 @@
+target/
+.git/
+.gitignore
+.idea/
+.tools/
+.m2repo/
+.maven/
+.env
+.env.*
+*.md
+docs/
+Dockerfile
+docker-compose.yml

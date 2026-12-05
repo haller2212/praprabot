@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import seraphim.dev.praprabot.admin.AdminAlertService;
 import seraphim.dev.praprabot.event.EventLifecycleService;
 import seraphim.dev.praprabot.event.EventScheduleService;
 import seraphim.dev.praprabot.notification.OutboxService;
@@ -23,6 +24,7 @@ public class GameScheduler {
     private final EventScheduleService scheduleService;
     private final EventLifecycleService lifecycleService;
     private final OutboxService outboxService;
+    private final AdminAlertService adminAlertService;
 
     @Scheduled(fixedDelayString = "${app.scheduler.tick-interval-ms:20000}", initialDelayString = "5000")
     public void tick() {
@@ -30,16 +32,19 @@ public class GameScheduler {
             scheduleService.ensureSchedule();
         } catch (RuntimeException e) {
             log.error("Не удалось синхронизировать расписание событий", e);
+            adminAlertService.alert("Синхронизация расписания: " + e.getMessage());
         }
         try {
             lifecycleService.processDueEvents();
         } catch (RuntimeException e) {
             log.error("Не удалось обработать этапы событий", e);
+            adminAlertService.alert("Обработка этапов: " + e.getMessage());
         }
         try {
             outboxService.dispatchDue();
         } catch (RuntimeException e) {
             log.error("Не удалось отправить сообщения из outbox", e);
+            adminAlertService.alert("Отправка outbox: " + e.getMessage());
         }
     }
 }

@@ -102,6 +102,23 @@ public class NotificationService {
         }
     }
 
+    /**
+     * Уведомление об аварийной отмене события.
+     */
+    public void eventCancelled(GameEvent event) {
+        if (!telegramProperties.isEnabled()) {
+            return;
+        }
+        List<EventParticipant> active = participants.findWithUserByEventIdAndStatusIn(
+                event.getId(), EVENT_PARTICIPANTS);
+        for (EventParticipant participant : active) {
+            User user = participant.getUser();
+            outbox.enqueue(user.getTelegramId(), "EVENT_CANCELLED",
+                    "Событие отменено администратором.", null,
+                    "event:" + event.getId() + ":cancelled:" + user.getId());
+        }
+    }
+
     private InlineKeyboardMarkup confirmationKeyboard(long pairId) {
         return InlineKeyboardMarkup.of(List.of(List.of(
                 new InlineKeyboardButton(messages.get("button.confirm"), "confirm:" + pairId),

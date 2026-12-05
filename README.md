@@ -5,7 +5,8 @@
 распределение после отказов.
 
 Требования: [ТЗ v1.0](docs/TZ_clean.md). План этапов: [ROADMAP.md](docs/ROADMAP.md).
-Принятые решения: [DECISIONS.md](docs/DECISIONS.md).
+Принятые решения: [DECISIONS.md](docs/DECISIONS.md). Деплой: [DEPLOY.md](docs/DEPLOY.md).
+Приёмка: [ACCEPTANCE.md](docs/ACCEPTANCE.md).
 
 ## Стек
 
@@ -42,6 +43,16 @@
 
 4. Проверка: <http://localhost:8080/actuator/health> → `{"status":"UP"}`.
 
+Всё вместе в Docker (приложение + PostgreSQL):
+
+```bash
+cp .env.example .env   # заполнить APP_GAME_FIRST_EVENT_START и Telegram
+docker compose up -d --build
+docker compose logs -f app
+```
+
+Подробнее: [docs/DEPLOY.md](docs/DEPLOY.md).
+
 Схема БД накатывается Flyway при старте; Hibernate работает в режиме
 `validate` и не меняет схему самостоятельно.
 
@@ -71,6 +82,7 @@ TESTCONTAINERS_RYUK_DISABLED=true ./mvnw verify -Pintegration
 | `APP_GAME_MAX_NEGATIVE_PREFERENCES` | Лимит отрицательных предпочтений | `3` |
 | `APP_GAME_EARLY_MATCHING_ENABLED` | Досрочный подбор после сбора всех предпочтений | `false` |
 | `APP_SCHEDULER_TICK_INTERVAL_MS` | Период проверки этапов, мс | `20000` |
+| `APP_PORT` | Порт приложения в docker compose | `8080` |
 | `DB_URL` / `DB_USERNAME` / `DB_PASSWORD` | Подключение к PostgreSQL | localhost / praprabot |
 | `TELEGRAM_ENABLED` | Включить интеграцию с Telegram | `false` |
 | `TELEGRAM_BOT_TOKEN` | Токен бота | — |
@@ -116,7 +128,10 @@ src/main/java/seraphim/dev/praprabot/
 - **M7** — Telegram Bot API: long polling, идемпотентность по `update_id`,
   команды и кнопки, предпочтения, подтверждение/отказ, список участников,
   уведомления через outbox, тексты в `messages.properties`.
-- Далее: **M8** — административные команды, статистика и алерты.
+- **M8** — админ-панель: состояние события, участники, пары, статистика,
+  история, аварийная отмена и алерты о критических сбоях.
+- **M9** — Dockerfile, docker compose с приложением, инструкция по деплою и
+  приёмочный чек-лист по ТЗ §16.
 
 ## Команды и кнопки
 
@@ -128,6 +143,9 @@ src/main/java/seraphim/dev/praprabot/
   нежелательные; выбор сохраняется сразу, лимиты берутся из конфигурации.
 - При назначении пары оба участника получают сообщение с кнопками
   «Подтвердить» и «Отказаться».
+- Администратор (`TELEGRAM_ADMIN_IDS`): `/admin` → состояние, участники, пары,
+  статистика, история и аварийная отмена события. Критические сбои фоновых
+  задач отправляются администратору.
 
 ## Правила игры (кратко)
 

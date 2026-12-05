@@ -7,6 +7,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.test.util.ReflectionTestUtils;
+import seraphim.dev.praprabot.admin.AdminCommandHandler;
 import seraphim.dev.praprabot.common.config.GameProperties;
 import seraphim.dev.praprabot.common.time.EventTimeline;
 import seraphim.dev.praprabot.confirmation.ConfirmationOutcome;
@@ -64,6 +65,8 @@ class TelegramUpdateHandlerTest {
     @Mock
     private PairViewService pairViews;
     @Mock
+    private AdminCommandHandler adminCommands;
+    @Mock
     private TelegramApi api;
     @Mock
     private ProcessedUpdateRepository processedUpdates;
@@ -81,7 +84,8 @@ class TelegramUpdateHandlerTest {
         MessageService messages = new MessageService(source);
 
         handler = new TelegramUpdateHandler(users, registration, preferences, confirmations, events,
-                pairViews, messages, api, processedUpdates, gameProperties, Clock.fixed(NOW, ZoneOffset.UTC));
+                pairViews, messages, adminCommands, api, processedUpdates, gameProperties,
+                Clock.fixed(NOW, ZoneOffset.UTC));
 
         user = new User(100L, "alice", "Alice", null, NOW);
         ReflectionTestUtils.setField(user, "id", 1L);

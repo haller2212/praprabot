@@ -15,6 +15,8 @@ public interface EventRepository extends JpaRepository<GameEvent, Long> {
 
     Optional<GameEvent> findFirstByOrderByStartAtDesc();
 
+    List<GameEvent> findTop10ByOrderByStartAtDesc();
+
     Optional<GameEvent> findByStartAt(Instant startAt);
 
     boolean existsByStartAt(Instant startAt);

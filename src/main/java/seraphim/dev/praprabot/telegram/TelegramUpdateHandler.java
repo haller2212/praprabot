@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import seraphim.dev.praprabot.admin.AdminCommandHandler;
 import seraphim.dev.praprabot.common.config.GameProperties;
 import seraphim.dev.praprabot.common.exception.DomainException;
 import seraphim.dev.praprabot.common.exception.NotRegisteredException;
@@ -55,6 +56,7 @@ public class TelegramUpdateHandler {
     private final EventService events;
     private final PairViewService pairViews;
     private final MessageService messages;
+    private final AdminCommandHandler adminCommands;
     private final TelegramApi api;
     private final ProcessedUpdateRepository processedUpdates;
     private final GameProperties gameProperties;
@@ -90,6 +92,9 @@ public class TelegramUpdateHandler {
         long chatId = message.chat().id();
         String text = message.text() == null ? "" : message.text().trim();
 
+        if (adminCommands.handleCommand(user, chatId, text)) {
+            return;
+        }
         if (text.startsWith("/start")) {
             sendMainMenu(chatId, messages.get("bot.start"));
         } else if (text.startsWith("/help")) {
@@ -113,6 +118,10 @@ public class TelegramUpdateHandler {
         Long messageId = callback.message() != null ? callback.message().messageId() : null;
         String data = callback.data() == null ? "" : callback.data();
 
+        if (adminCommands.handleCallback(user, chatId, messageId, data)) {
+            answerCallback(callback.id(), null);
+            return;
+        }
         try {
             routeCallback(user, chatId, messageId, data);
             answerCallback(callback.id(), null);
