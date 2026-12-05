@@ -72,8 +72,11 @@ TESTCONTAINERS_RYUK_DISABLED=true ./mvnw verify -Pintegration
 | `APP_GAME_EARLY_MATCHING_ENABLED` | Досрочный подбор после сбора всех предпочтений | `false` |
 | `APP_SCHEDULER_TICK_INTERVAL_MS` | Период проверки этапов, мс | `20000` |
 | `DB_URL` / `DB_USERNAME` / `DB_PASSWORD` | Подключение к PostgreSQL | localhost / praprabot |
-| `TELEGRAM_ENABLED` | Включить long polling | `false` |
+| `TELEGRAM_ENABLED` | Включить интеграцию с Telegram | `false` |
 | `TELEGRAM_BOT_TOKEN` | Токен бота | — |
+| `TELEGRAM_API_URL` | Базовый URL Bot API | `https://api.telegram.org` |
+| `TELEGRAM_POLLING_ENABLED` | Включить long polling | `true` |
+| `TELEGRAM_POLL_INTERVAL_MS` | Пауза между getUpdates, мс | `1000` |
 | `TELEGRAM_ADMIN_IDS` | ID администраторов через запятую | — |
 
 Секреты хранятся только в переменных окружения; `.env` исключён из Git.
@@ -110,7 +113,21 @@ src/main/java/seraphim/dev/praprabot/
   отметке 48 часов с приоритетами.
 - **M6** — планировщик временных этапов с блокировкой события, идемпотентные
   задачи и outbox с ретраями и переходом в `FAILED`.
-- Далее: **M7** — Telegram Bot API: long polling, команды, кнопки и уведомления.
+- **M7** — Telegram Bot API: long polling, идемпотентность по `update_id`,
+  команды и кнопки, предпочтения, подтверждение/отказ, список участников,
+  уведомления через outbox, тексты в `messages.properties`.
+- Далее: **M8** — административные команды, статистика и алерты.
+
+## Команды и кнопки
+
+- `/start` — знакомство и главное меню.
+- `/menu` — главное меню, `/help` — краткая справка.
+- Кнопки: «Записаться», «Отменить регистрацию», «Мои предпочтения»,
+  «Моя пара», «Список участников».
+- Предпочтения: у каждого участника две кнопки — добавить в желаемые или
+  нежелательные; выбор сохраняется сразу, лимиты берутся из конфигурации.
+- При назначении пары оба участника получают сообщение с кнопками
+  «Подтвердить» и «Отказаться».
 
 ## Правила игры (кратко)
 

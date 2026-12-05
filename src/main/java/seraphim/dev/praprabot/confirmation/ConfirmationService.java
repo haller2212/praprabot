@@ -17,6 +17,7 @@ import seraphim.dev.praprabot.event.EventStageExecutionRepository;
 import seraphim.dev.praprabot.event.EventStatus;
 import seraphim.dev.praprabot.event.GameEvent;
 import seraphim.dev.praprabot.matching.PairingService;
+import seraphim.dev.praprabot.notification.NotificationService;
 import seraphim.dev.praprabot.pair.ConfirmationStatus;
 import seraphim.dev.praprabot.pair.DissolutionReason;
 import seraphim.dev.praprabot.pair.Pair;
@@ -52,6 +53,7 @@ public class ConfirmationService {
     private final PairConfirmationRepository confirmations;
     private final PairRestrictionRepository restrictions;
     private final PairingService pairingService;
+    private final NotificationService notificationService;
     private final EventStageExecutionRepository executions;
     private final Clock clock;
 
@@ -84,6 +86,7 @@ public class ConfirmationService {
             if (allAccepted(pair.getId())) {
                 pair.confirm(now);
                 markParticipantsConfirmed(event.getId(), pair, now);
+                notificationService.pairConfirmed(pair);
                 log.info("Пара подтверждена обоими участниками: eventId={}, pairId={}",
                         event.getId(), pair.getId());
             }
@@ -126,6 +129,7 @@ public class ConfirmationService {
         freeParticipants(event.getId(), pair, now);
 
         List<Pair> rematched = pairingService.rematchFreeParticipants(event, now);
+        notificationService.pairDeclined(pair, userId);
         log.info("Пара распущена по отказу: eventId={}, pairId={}, rematched={}",
                 event.getId(), pair.getId(), rematched.size());
         return new ConfirmationOutcome(pair, event, false, rematched);

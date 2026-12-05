@@ -19,6 +19,13 @@ public class TelegramProperties {
 
     private String username;
 
+    private String apiUrl = "https://api.telegram.org";
+
+    /**
+     * Включает long polling. Отключается в тестах, чтобы не ходить в сеть.
+     */
+    private boolean pollingEnabled = true;
+
     private List<Long> adminIds = new ArrayList<>();
 
     /**
@@ -27,9 +34,9 @@ public class TelegramProperties {
     private Duration pollTimeout = Duration.ofSeconds(25);
 
     /**
-     * Пауза между запросами getUpdates при пустом ответе.
+     * Пауза между запросами getUpdates при пустом ответе, мс.
      */
-    private Duration pollInterval = Duration.ofSeconds(1);
+    private long pollIntervalMs = 1000;
 
     public boolean isAdmin(long telegramId) {
         return adminIds != null && adminIds.contains(telegramId);

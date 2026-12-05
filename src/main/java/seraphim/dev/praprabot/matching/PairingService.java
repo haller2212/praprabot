@@ -13,6 +13,7 @@ import seraphim.dev.praprabot.event.EventRepository;
 import seraphim.dev.praprabot.event.EventStageExecution;
 import seraphim.dev.praprabot.event.EventStageExecutionRepository;
 import seraphim.dev.praprabot.event.GameEvent;
+import seraphim.dev.praprabot.notification.NotificationService;
 import seraphim.dev.praprabot.pair.Pair;
 import seraphim.dev.praprabot.pair.PairConfirmation;
 import seraphim.dev.praprabot.pair.PairConfirmationRepository;
@@ -48,6 +49,7 @@ public class PairingService {
     private final PairConfirmationRepository confirmations;
     private final EventStageExecutionRepository executions;
     private final MatchingService matchingService;
+    private final NotificationService notificationService;
     private final GameProperties properties;
     private final Clock clock;
 
@@ -155,6 +157,7 @@ public class PairingService {
             confirmations.save(PairConfirmation.pending(pair.getId(), edge.user2Id()));
             first.markMatched(now);
             second.markMatched(now);
+            notificationService.pairAssigned(pair, first.getUser(), second.getUser());
             created.add(pair);
         }
         return created;

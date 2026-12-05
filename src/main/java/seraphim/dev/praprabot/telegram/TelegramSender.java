@@ -6,5 +6,5 @@ package seraphim.dev.praprabot.telegram;
  */
 public interface TelegramSender {
 
-    void sendMessage(long chatId, String text);
+    void sendMessage(long chatId, String text, InlineKeyboardMarkup keyboard);
 }

@@ -16,6 +16,7 @@ import seraphim.dev.praprabot.event.EventStageExecutionRepository;
 import seraphim.dev.praprabot.event.EventStatus;
 import seraphim.dev.praprabot.event.GameEvent;
 import seraphim.dev.praprabot.matching.PairingService;
+import seraphim.dev.praprabot.notification.NotificationService;
 import seraphim.dev.praprabot.pair.ConfirmationStatus;
 import seraphim.dev.praprabot.pair.DissolutionReason;
 import seraphim.dev.praprabot.pair.Pair;
@@ -63,6 +64,8 @@ class ConfirmationServiceTest {
     private PairRestrictionRepository restrictions;
     @Mock
     private PairingService pairingService;
+    @Mock
+    private NotificationService notificationService;
     @Mock
     private EventStageExecutionRepository executions;
 
@@ -216,7 +219,7 @@ class ConfirmationServiceTest {
 
     private ConfirmationService service(Instant now) {
         return new ConfirmationService(events, participants, pairs, confirmations, restrictions,
-                pairingService, executions, Clock.fixed(now, ZoneOffset.UTC));
+                pairingService, notificationService, executions, Clock.fixed(now, ZoneOffset.UTC));
     }
 
     private void stubLock(Pair pair, GameEvent event) {

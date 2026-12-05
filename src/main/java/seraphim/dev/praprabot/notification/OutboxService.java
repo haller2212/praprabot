@@ -1,5 +1,7 @@
 package seraphim.dev.praprabot.notification;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -9,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import seraphim.dev.praprabot.common.config.SchedulerProperties;
 import seraphim.dev.praprabot.common.config.TelegramProperties;
+import seraphim.dev.praprabot.telegram.InlineKeyboardMarkup;
 import seraphim.dev.praprabot.telegram.TelegramSender;
 
 import java.time.Clock;
@@ -34,17 +37,29 @@ public class OutboxService {
     private final Clock clock;
     private final ObjectProvider<TelegramSender> senderProvider;
     private final TransactionTemplate transactionTemplate;
+    private final ObjectMapper objectMapper;
 
     /**
      * Добавляет сообщение в очередь. Повтор с тем же dedupKey игнорируется.
      */
     @Transactional
-    public boolean enqueue(long chatId, String messageType, String payload, String dedupKey) {
+    public boolean enqueue(long chatId, String messageType, String text,
+                           InlineKeyboardMarkup keyboard, String dedupKey) {
         if (dedupKey != null && outbox.existsByDedupKey(dedupKey)) {
             return false;
         }
+        String payload;
+        try {
+            payload = objectMapper.writeValueAsString(new OutboxPayload(text, keyboard));
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("Не удалось сериализовать уведомление", e);
+        }
         outbox.save(OutboxMessage.pending(chatId, messageType, payload, dedupKey, clock.instant()));
         return true;
+    }
+
+    public boolean enqueue(long chatId, String messageType, String text, String dedupKey) {
+        return enqueue(chatId, messageType, text, null, dedupKey);
     }
 
     /**
@@ -68,8 +83,9 @@ public class OutboxService {
         int sent = 0;
         int failed = 0;
         for (OutboxMessage message : ready) {
+            OutboxPayload payload = parsePayload(message.getPayload());
             try {
-                sender.sendMessage(message.getTelegramChatId(), message.getPayload());
+                sender.sendMessage(message.getTelegramChatId(), payload.text(), payload.keyboard());
                 markSent(message.getId());
                 sent++;
             } catch (RuntimeException e) {
@@ -78,6 +94,18 @@ public class OutboxService {
             }
         }
         return new OutboxDispatchResult(sent, failed, 0);
+    }
+
+    private OutboxPayload parsePayload(String raw) {
+        try {
+            OutboxPayload payload = objectMapper.readValue(raw, OutboxPayload.class);
+            if (payload.text() == null) {
+                return new OutboxPayload(raw, null);
+            }
+            return payload;
+        } catch (JsonProcessingException e) {
+            return new OutboxPayload(raw, null);
+        }
     }
 
     private void markSent(long messageId) {

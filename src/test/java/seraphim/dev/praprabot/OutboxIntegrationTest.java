@@ -7,6 +7,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,6 +38,8 @@ import static org.assertj.core.api.Assertions.assertThat;
         "app.game.first-event-start=2030-01-01T00:00:00Z",
         "app.game.timezone=UTC",
         "app.telegram.enabled=true",
+        "app.telegram.bot-token=test-token",
+        "app.telegram.polling-enabled=false",
         "app.scheduler.enabled=false",
         "app.scheduler.outbox-max-attempts=2",
         "app.scheduler.outbox-retry-delay=1s"
@@ -113,6 +116,7 @@ class OutboxIntegrationTest {
     static class FakeSenderConfig {
 
         @Bean
+        @Primary
         FakeSender fakeSender() {
             return new FakeSender();
         }
@@ -124,7 +128,8 @@ class OutboxIntegrationTest {
         private volatile boolean failNext;
 
         @Override
-        public void sendMessage(long chatId, String text) {
+        public void sendMessage(long chatId, String text,
+                                seraphim.dev.praprabot.telegram.InlineKeyboardMarkup keyboard) {
             if (failNext) {
                 failNext = false;
                 throw new IllegalStateException("Telegram недоступен");

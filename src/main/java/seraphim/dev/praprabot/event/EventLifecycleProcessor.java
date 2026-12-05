@@ -8,6 +8,7 @@ import seraphim.dev.praprabot.common.exception.EventNotFoundException;
 import seraphim.dev.praprabot.common.time.EventTask;
 import seraphim.dev.praprabot.confirmation.ConfirmationService;
 import seraphim.dev.praprabot.matching.PairingService;
+import seraphim.dev.praprabot.notification.NotificationService;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -25,6 +26,7 @@ public class EventLifecycleProcessor {
     private final EventStageExecutionRepository executions;
     private final PairingService pairingService;
     private final ConfirmationService confirmationService;
+    private final NotificationService notificationService;
     private final Clock clock;
 
     @Transactional
@@ -43,6 +45,9 @@ public class EventLifecycleProcessor {
 
         if (!now.isBefore(event.getStartAt())
                 && !executed(eventId, EventTask.EVENT_STARTED)) {
+            if (now.isBefore(event.timeline().preferencesDeadline())) {
+                notificationService.eventStarted(event);
+            }
             record(eventId, EventTask.EVENT_STARTED, now);
         }
 

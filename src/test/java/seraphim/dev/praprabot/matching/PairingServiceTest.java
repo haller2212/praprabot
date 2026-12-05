@@ -16,6 +16,7 @@ import seraphim.dev.praprabot.event.EventStageExecution;
 import seraphim.dev.praprabot.event.EventStageExecutionRepository;
 import seraphim.dev.praprabot.event.EventStatus;
 import seraphim.dev.praprabot.event.GameEvent;
+import seraphim.dev.praprabot.notification.NotificationService;
 import seraphim.dev.praprabot.pair.Pair;
 import seraphim.dev.praprabot.pair.PairConfirmation;
 import seraphim.dev.praprabot.pair.PairConfirmationRepository;
@@ -61,6 +62,8 @@ class PairingServiceTest {
     private EventStageExecutionRepository executions;
     @Mock
     private MatchingService matchingService;
+    @Mock
+    private NotificationService notificationService;
 
     private GameProperties properties;
     private PairingService service;
@@ -70,7 +73,7 @@ class PairingServiceTest {
         properties = new GameProperties();
         properties.setTimezone("UTC");
         service = new PairingService(events, participants, pairs, confirmations, executions,
-                matchingService, properties, Clock.fixed(NOW, ZoneOffset.UTC));
+                matchingService, notificationService, properties, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
