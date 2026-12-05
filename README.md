@@ -70,7 +70,7 @@ TESTCONTAINERS_RYUK_DISABLED=true ./mvnw verify -Pintegration
 | `APP_GAME_MAX_POSITIVE_PREFERENCES` | Лимит положительных предпочтений | `3` |
 | `APP_GAME_MAX_NEGATIVE_PREFERENCES` | Лимит отрицательных предпочтений | `3` |
 | `APP_GAME_EARLY_MATCHING_ENABLED` | Досрочный подбор после сбора всех предпочтений | `false` |
-| `APP_SCHEDULER_TICK_INTERVAL` | Период проверки этапов | `20s` |
+| `APP_SCHEDULER_TICK_INTERVAL_MS` | Период проверки этапов, мс | `20000` |
 | `DB_URL` / `DB_USERNAME` / `DB_PASSWORD` | Подключение к PostgreSQL | localhost / praprabot |
 | `TELEGRAM_ENABLED` | Включить long polling | `false` |
 | `TELEGRAM_BOT_TOKEN` | Токен бота | — |
@@ -90,7 +90,7 @@ src/main/java/seraphim/dev/praprabot/
 ├── pair/         пары, подтверждения, жёсткие запреты
 ├── matching/     алгоритм подбора, сохранение пар и повторный подбор
 ├── confirmation/ подтверждение, отказы, жёсткие запреты
-├── notification/ outbox и тексты уведомлений (этап M6+)
+├── notification/ outbox: надёжная отправка с ретраями
 ├── telegram/     интеграция с Bot API и идемпотентность updates (этап M7)
 ├── admin/        административные команды (этап M8)
 └── scheduler/    периодические задачи (этап M6)
@@ -108,7 +108,9 @@ src/main/java/seraphim/dev/praprabot/
 - **M5** — подтверждение обоими участниками, отказ с роспуском пары, взаимные
   жёсткие запреты, мгновенный повторный подбор свободных и закрытие окна на
   отметке 48 часов с приоритетами.
-- Далее: **M6** — планировщик этапов, идемпотентность и outbox.
+- **M6** — планировщик временных этапов с блокировкой события, идемпотентные
+  задачи и outbox с ретраями и переходом в `FAILED`.
+- Далее: **M7** — Telegram Bot API: long polling, команды, кнопки и уведомления.
 
 ## Правила игры (кратко)
 

@@ -12,9 +12,14 @@ import java.time.Duration;
 public class SchedulerProperties {
 
     /**
-     * Периодичность проверки временных этапов событий.
+     * Включает фоновый планировщик. В тестах отключается, чтобы не влиять на сценарии.
      */
-    private Duration tickInterval = Duration.ofSeconds(20);
+    private boolean enabled = true;
+
+    /**
+     * Периодичность проверки временных этапов событий, мс.
+     */
+    private long tickIntervalMs = 20_000;
 
     private int outboxBatchSize = 50;
 

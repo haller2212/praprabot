@@ -30,6 +30,17 @@ public interface EventRepository extends JpaRepository<GameEvent, Long> {
     /**
      * Блокировка строки события для переходов этапов и конкурентных действий.
      */
+    /**
+     * События, которые ещё актуальны для обработки этапов (не отменённые и
+     * завершившиеся не раньше указанного момента).
+     */
+    @Query("""
+            select e from GameEvent e
+            where e.status <> :cancelled and e.endAt >= :from
+            order by e.startAt
+            """)
+    List<GameEvent> findRelevant(@Param("from") Instant from, @Param("cancelled") EventStatus cancelled);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select e from GameEvent e where e.id = :eventId")
     Optional<GameEvent> findByIdForUpdate(@Param("eventId") long eventId);

@@ -54,7 +54,8 @@ app:
     poll-timeout: ${TELEGRAM_POLL_TIMEOUT:25s}
     poll-interval: ${TELEGRAM_POLL_INTERVAL:1s}
   scheduler:
-    tick-interval: ${APP_SCHEDULER_TICK_INTERVAL:20s}
+    enabled: ${APP_SCHEDULER_ENABLED:true}
+    tick-interval-ms: ${APP_SCHEDULER_TICK_INTERVAL_MS:20000}
     outbox-batch-size: 50
     outbox-max-attempts: 5
     outbox-retry-delay: 30s

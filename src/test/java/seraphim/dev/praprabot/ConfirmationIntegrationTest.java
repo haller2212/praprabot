@@ -62,7 +62,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @TestPropertySource(properties = {
         "app.game.first-event-start=2030-01-01T00:00:00Z",
         "app.game.timezone=UTC",
-        "app.telegram.enabled=false"
+        "app.telegram.enabled=false",
+        "app.scheduler.enabled=false"
 })
 class ConfirmationIntegrationTest {
 

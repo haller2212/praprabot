@@ -107,6 +107,20 @@ public class PairingService {
         return created;
     }
 
+    /**
+     * Проверка готовности к первичному подбору без изменения состояния.
+     */
+    public boolean canRunPrimaryMatching(GameEvent event) {
+        Instant now = clock.instant();
+        if (now.isBefore(event.getStartAt())) {
+            return false;
+        }
+        if (!now.isBefore(event.timeline().matchingDeadline())) {
+            return false;
+        }
+        return canRun(event, now);
+    }
+
     private boolean canRun(GameEvent event, Instant now) {
         if (!now.isBefore(event.timeline().preferencesDeadline())) {
             return true;
