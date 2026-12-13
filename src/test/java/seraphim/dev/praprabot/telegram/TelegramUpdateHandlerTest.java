@@ -3,6 +3,7 @@ package seraphim.dev.praprabot.telegram;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.support.ResourceBundleMessageSource;
@@ -23,6 +24,7 @@ import seraphim.dev.praprabot.pair.Pair;
 import seraphim.dev.praprabot.preference.PreferenceService;
 import seraphim.dev.praprabot.preference.PreferenceSummary;
 import seraphim.dev.praprabot.registration.EventParticipant;
+import seraphim.dev.praprabot.registration.ParticipantStatus;
 import seraphim.dev.praprabot.registration.ParticipantView;
 import seraphim.dev.praprabot.registration.RegistrationResult;
 import seraphim.dev.praprabot.registration.RegistrationService;
@@ -45,6 +47,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -92,12 +95,17 @@ class TelegramUpdateHandlerTest {
     }
 
     @Test
-    void handlesStartCommandWithMainMenu() {
+    void newUserSeesOnlyRegistrationButton() {
+        GameEvent event = event(10L, NOW.plus(Duration.ofDays(2)));
         when(users.findOrCreate(any())).thenReturn(user);
+        when(events.findRegistrationOpenEvent()).thenReturn(Optional.of(event));
+        when(registration.findParticipant(event, user)).thenReturn(Optional.empty());
 
         handler.handle(messageUpdate(10L, 500L, 100L, "/start"));
 
-        verify(api).sendMessage(eq(500L), contains("Тайная дружба"), any(InlineKeyboardMarkup.class));
+        ArgumentCaptor<InlineKeyboardMarkup> captor = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
+        verify(api).sendMessage(eq(500L), contains("Тайная дружба"), captor.capture());
+        assertThat(callbacks(captor.getValue())).containsExactly("register");
         verify(processedUpdates).save(any(ProcessedUpdate.class));
     }
 
@@ -112,16 +120,87 @@ class TelegramUpdateHandlerTest {
     }
 
     @Test
-    void registersParticipantFromCallback() {
+    void showsEventDetailsBeforeRegistration() {
+        GameEvent event = event(10L, NOW.plus(Duration.ofDays(2)));
+        when(users.findOrCreate(any())).thenReturn(user);
+        when(events.findRegistrationOpenEvent()).thenReturn(Optional.of(event));
+        when(registration.findParticipant(event, user)).thenReturn(Optional.empty());
+
+        handler.handle(callbackUpdate(12L, 500L, 100L, "register"));
+
+        ArgumentCaptor<InlineKeyboardMarkup> captor = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
+        verify(api).sendMessage(eq(500L), contains("Начало:"), captor.capture());
+        assertThat(callbacks(captor.getValue()))
+                .containsExactly("register_confirm", "register_cancel");
+        verify(registration, never()).register(any());
+        verify(api).answerCallbackQuery("cb-12", null);
+    }
+
+    @Test
+    void confirmsRegistrationFromDetails() {
         GameEvent event = event(10L, NOW.plus(Duration.ofDays(2)));
         EventParticipant participant = new EventParticipant(event, user, null, NOW);
         when(users.findOrCreate(any())).thenReturn(user);
         when(registration.register(user)).thenReturn(new RegistrationResult(event, participant, true));
 
-        handler.handle(callbackUpdate(12L, 500L, 100L, "register"));
+        handler.handle(callbackUpdate(15L, 500L, 100L, "register_confirm"));
 
-        verify(api).answerCallbackQuery("cb-12", null);
+        verify(registration).register(user);
         verify(api).sendMessage(eq(500L), contains("записан"), isNull());
+        verify(api).answerCallbackQuery("cb-15", null);
+    }
+
+    @Test
+    void registeredUserSeesOnlyCancellation() {
+        GameEvent event = event(10L, NOW.plus(Duration.ofDays(2)));
+        EventParticipant participant = new EventParticipant(event, user, null, NOW);
+        when(users.findOrCreate(any())).thenReturn(user);
+        when(events.findRegistrationOpenEvent()).thenReturn(Optional.of(event));
+        when(registration.findParticipant(event, user)).thenReturn(Optional.of(participant));
+
+        handler.handle(messageUpdate(16L, 500L, 100L, "/menu"));
+
+        ArgumentCaptor<InlineKeyboardMarkup> captor = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
+        verify(api).sendMessage(eq(500L), anyString(), captor.capture());
+        assertThat(callbacks(captor.getValue())).containsExactly("cancel");
+    }
+
+    @Test
+    void activeParticipantSeesPreferencesAndParticipants() {
+        GameEvent event = event(10L, NOW.minus(Duration.ofHours(1)));
+        EventParticipant participant = new EventParticipant(event, user, null, NOW);
+        when(users.findOrCreate(any())).thenReturn(user);
+        when(events.findCurrentEvent()).thenReturn(Optional.of(event));
+        when(registration.findParticipant(event, user)).thenReturn(Optional.of(participant));
+
+        handler.handle(messageUpdate(17L, 500L, 100L, "/menu"));
+
+        ArgumentCaptor<InlineKeyboardMarkup> captor = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
+        verify(api).sendMessage(eq(500L), anyString(), captor.capture());
+        assertThat(callbacks(captor.getValue()))
+                .containsExactly("prefs", "participants");
+    }
+
+    @Test
+    void pairedParticipantSeesPairAndParticipants() {
+        GameEvent event = event(10L, NOW.minus(Duration.ofHours(25)));
+        EventParticipant participant = new EventParticipant(event, user, null, NOW);
+        participant.markMatched(NOW);
+        Pair pair = Pair.pending(10L, 1L, 2L, NOW);
+        ReflectionTestUtils.setField(pair, "id", 100L);
+
+        when(users.findOrCreate(any())).thenReturn(user);
+        when(events.findCurrentEvent()).thenReturn(Optional.of(event));
+        when(registration.findParticipant(event, user)).thenReturn(Optional.of(participant));
+        when(pairViews.currentPair(10L, 1L))
+                .thenReturn(Optional.of(new PairView(pair, "@bob", ConfirmationStatus.PENDING)));
+
+        handler.handle(messageUpdate(18L, 500L, 100L, "/menu"));
+
+        ArgumentCaptor<InlineKeyboardMarkup> captor = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
+        verify(api).sendMessage(eq(500L), anyString(), captor.capture());
+        assertThat(callbacks(captor.getValue()))
+                .containsExactly("my_pair", "participants");
     }
 
     @Test
@@ -185,5 +264,12 @@ class TelegramUpdateHandlerTest {
                 EventTimeline.startingAt(startAt), "UTC", EventStatus.ACTIVE, NOW);
         ReflectionTestUtils.setField(event, "id", id);
         return event;
+    }
+
+    private static List<String> callbacks(InlineKeyboardMarkup keyboard) {
+        return keyboard.inlineKeyboard().stream()
+                .flatMap(List::stream)
+                .map(InlineKeyboardButton::callbackData)
+                .toList();
     }
 }
