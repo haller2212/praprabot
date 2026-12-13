@@ -19,6 +19,11 @@
 
 ## Быстрый старт
 
+```bash
+git clone https://github.com/haller2212/praprabot.git
+cd praprabot
+```
+
 1. Скопируйте конфигурацию и заполните значения:
 
    ```bash
