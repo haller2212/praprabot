@@ -9,6 +9,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.Optional;
@@ -63,13 +64,18 @@ public class GameProperties {
         if (firstEventStart == null || firstEventStart.isBlank()) {
             return Optional.empty();
         }
+        String value = firstEventStart.trim();
         try {
-            return Optional.of(Instant.parse(firstEventStart.trim()));
-        } catch (DateTimeParseException e) {
-            throw new IllegalStateException(
-                    "app.game.first-event-start должен быть ISO-8601 instant, например 2026-12-10T18:00:00Z; получено: "
-                            + firstEventStart,
-                    e);
+            return Optional.of(Instant.parse(value));
+        } catch (DateTimeParseException instantError) {
+            try {
+                return Optional.of(OffsetDateTime.parse(value).toInstant());
+            } catch (DateTimeParseException offsetError) {
+                throw new IllegalStateException(
+                        "app.game.first-event-start должен быть ISO-8601 временем, например "
+                                + "2026-12-10T18:00:00Z или 2026-12-10T22:00:00+04:00; получено: " + firstEventStart,
+                        offsetError);
+            }
         }
     }
 }
