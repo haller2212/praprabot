@@ -26,6 +26,7 @@ import seraphim.dev.praprabot.region.Region;
 import seraphim.dev.praprabot.registration.EventParticipant;
 import seraphim.dev.praprabot.registration.RegistrationResult;
 import seraphim.dev.praprabot.registration.RegistrationService;
+import seraphim.dev.praprabot.report.ReportFlow;
 import seraphim.dev.praprabot.user.User;
 import seraphim.dev.praprabot.user.UserService;
 
@@ -59,6 +60,8 @@ class TelegramUpdateHandlerTest {
     @Mock
     private ParticipantWizard wizard;
     @Mock
+    private ReportFlow reportFlow;
+    @Mock
     private RegistrationService registration;
     @Mock
     private PreferenceService preferences;
@@ -90,9 +93,9 @@ class TelegramUpdateHandlerTest {
         source.setDefaultEncoding("UTF-8");
         MessageService messages = new MessageService(source);
 
-        handler = new TelegramUpdateHandler(users, participantService, wizard, registration, preferences,
-                confirmations, withdrawalService, events, pairViews, messages, adminCommands, api,
-                processedUpdates, gameProperties, Clock.fixed(NOW, ZoneOffset.UTC));
+        handler = new TelegramUpdateHandler(users, participantService, wizard, reportFlow, registration,
+                preferences, confirmations, withdrawalService, events, pairViews, messages, adminCommands,
+                api, processedUpdates, gameProperties, Clock.fixed(NOW, ZoneOffset.UTC));
 
         user = new User(100L, "alice", "Alice", null, NOW);
         ReflectionTestUtils.setField(user, "id", 1L);
@@ -113,7 +116,7 @@ class TelegramUpdateHandlerTest {
 
         ArgumentCaptor<InlineKeyboardMarkup> captor = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
         verify(api).sendMessage(eq(500L), contains("Молитвенные Друзья"), captor.capture());
-        assertThat(callbacks(captor.getValue())).containsExactly("participant_add");
+        assertThat(callbacks(captor.getValue())).containsExactly("participant_add", "report_start");
     }
 
     @Test

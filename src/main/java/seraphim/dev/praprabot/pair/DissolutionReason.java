@@ -7,6 +7,8 @@ public enum DissolutionReason {
     TIMEOUT,
     /** Участник отказался от участия в условии. */
     WITHDRAWN,
+    /** Пара отменена администратором вручную. */
+    ADMIN_CANCELLED,
     /** Событие отменено администратором. */
     EVENT_CANCELLED
 }

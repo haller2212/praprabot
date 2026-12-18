@@ -17,4 +17,6 @@ public interface ParticipantRepository extends JpaRepository<Participant, Long> 
             String lastName, String firstName);
 
     List<Participant> findByDeletedAtIsNullOrderByLastNameAscFirstNameAsc();
+
+    long countByRegionId(Long regionId);
 }

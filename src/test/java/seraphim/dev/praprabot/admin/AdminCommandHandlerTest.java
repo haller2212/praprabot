@@ -6,11 +6,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import seraphim.dev.praprabot.audit.AuditService;
 import seraphim.dev.praprabot.common.config.GameProperties;
 import seraphim.dev.praprabot.common.time.EventStage;
 import seraphim.dev.praprabot.common.time.EventTimeline;
 import seraphim.dev.praprabot.event.EventStatus;
 import seraphim.dev.praprabot.event.GameEvent;
+import seraphim.dev.praprabot.region.RegionService;
+import seraphim.dev.praprabot.report.ReportService;
 import seraphim.dev.praprabot.telegram.InlineKeyboardMarkup;
 import seraphim.dev.praprabot.telegram.TelegramApi;
 import seraphim.dev.praprabot.user.User;
@@ -38,6 +41,12 @@ class AdminCommandHandlerTest {
     private TelegramApi api;
     @Mock
     private AdministratorService administratorService;
+    @Mock
+    private RegionService regionService;
+    @Mock
+    private ReportService reportService;
+    @Mock
+    private AuditService auditService;
 
     private AdminCommandHandler handler;
     private User admin;
@@ -47,7 +56,8 @@ class AdminCommandHandlerTest {
     void setUp() {
         GameProperties gameProperties = new GameProperties();
         gameProperties.setTimezone("UTC");
-        handler = new AdminCommandHandler(adminService, administratorService, api, gameProperties);
+        handler = new AdminCommandHandler(adminService, administratorService, regionService,
+                reportService, auditService, api, gameProperties);
         admin = user(1L, 100L, "admin");
         regular = user(2L, 200L, "regular");
     }

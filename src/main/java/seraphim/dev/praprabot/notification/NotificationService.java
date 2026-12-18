@@ -215,6 +215,18 @@ public class NotificationService {
         }
     }
 
+    public void warn(Participant participant, String text) {
+        send(participant, messages.get("notify.admin_warning", text), null, null);
+    }
+
+    public void pairAdminCancelled(Pair pair) {
+        for (long participantId : List.of(pair.getParticipant1Id(), pair.getParticipant2Id())) {
+            participants.findById(participantId).ifPresent(participant ->
+                    send(participant, messages.get("bot.pair_admin_cancelled"), null,
+                            "pair:" + pair.getId() + ":admin_cancel:" + participantId));
+        }
+    }
+
     private void send(Participant participant, String text, InlineKeyboardMarkup keyboard, String dedupKey) {
         User recipient = participant.getTelegramAccount() != null
                 ? participant.getTelegramAccount()

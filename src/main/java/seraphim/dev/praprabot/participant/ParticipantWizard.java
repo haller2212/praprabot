@@ -52,7 +52,9 @@ public class ParticipantWizard {
     private final Clock clock;
 
     public boolean isActive(User user) {
-        return sessions.findById(user.getId()).isPresent();
+        return sessions.findById(user.getId())
+                .map(session -> CONTEXT.equals(session.getContext()))
+                .orElse(false);
     }
 
     public void cancel(User user) {

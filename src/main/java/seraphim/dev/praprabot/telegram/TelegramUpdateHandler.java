@@ -30,6 +30,7 @@ import seraphim.dev.praprabot.registration.ParticipantStatus;
 import seraphim.dev.praprabot.registration.ParticipantView;
 import seraphim.dev.praprabot.registration.RegistrationResult;
 import seraphim.dev.praprabot.registration.RegistrationService;
+import seraphim.dev.praprabot.report.ReportFlow;
 import seraphim.dev.praprabot.user.TelegramProfile;
 import seraphim.dev.praprabot.user.User;
 import seraphim.dev.praprabot.user.UserService;
@@ -61,6 +62,7 @@ public class TelegramUpdateHandler {
     private final UserService users;
     private final ParticipantService participantService;
     private final ParticipantWizard wizard;
+    private final ReportFlow reportFlow;
     private final RegistrationService registration;
     private final PreferenceService preferences;
     private final ConfirmationService confirmations;
@@ -121,6 +123,11 @@ public class TelegramUpdateHandler {
             return;
         }
 
+        if (reportFlow.isActive(user)) {
+            reportFlow.handleText(user, chatId, text);
+            return;
+        }
+
         if (wizard.isActive(user)) {
             Optional<Long> completed = wizard.handleText(user, chatId, text);
             if (completed.isPresent()) {
@@ -149,6 +156,10 @@ public class TelegramUpdateHandler {
         }
 
         try {
+            if (reportFlow.handleCallback(user, chatId, data)) {
+                answerCallback(callback.id(), null);
+                return;
+            }
             if (data.startsWith("wizard_")) {
                 if (data.equals("wizard_cancel")) {
                     wizard.cancel(user);
@@ -292,11 +303,14 @@ public class TelegramUpdateHandler {
         List<Participant> owned = participantService.listOwned(user);
         InlineKeyboardMarkup keyboard;
         if (owned.isEmpty()) {
-            keyboard = keyboard(button("button.register", "participant_add"));
+            keyboard = InlineKeyboardMarkup.of(List.of(
+                    row(button("button.register", "participant_add")),
+                    row(button("button.report", "report_start"))));
         } else {
             keyboard = InlineKeyboardMarkup.of(List.of(
                     row(button("button.my_participants", "participants_list")),
-                    row(button("button.add_participant", "participant_add"))));
+                    row(button("button.add_participant", "participant_add")),
+                    row(button("button.report", "report_start"))));
         }
         send(chatId, text, keyboard);
     }
