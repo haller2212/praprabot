@@ -13,6 +13,7 @@ import seraphim.dev.praprabot.common.config.GameProperties;
 import seraphim.dev.praprabot.common.time.EventTimeline;
 import seraphim.dev.praprabot.confirmation.ConfirmationService;
 import seraphim.dev.praprabot.confirmation.PairViewService;
+import seraphim.dev.praprabot.confirmation.WithdrawalService;
 import seraphim.dev.praprabot.event.EventService;
 import seraphim.dev.praprabot.event.EventStatus;
 import seraphim.dev.praprabot.event.GameEvent;
@@ -64,6 +65,8 @@ class TelegramUpdateHandlerTest {
     @Mock
     private ConfirmationService confirmations;
     @Mock
+    private WithdrawalService withdrawalService;
+    @Mock
     private EventService events;
     @Mock
     private PairViewService pairViews;
@@ -88,8 +91,8 @@ class TelegramUpdateHandlerTest {
         MessageService messages = new MessageService(source);
 
         handler = new TelegramUpdateHandler(users, participantService, wizard, registration, preferences,
-                confirmations, events, pairViews, messages, adminCommands, api, processedUpdates,
-                gameProperties, Clock.fixed(NOW, ZoneOffset.UTC));
+                confirmations, withdrawalService, events, pairViews, messages, adminCommands, api,
+                processedUpdates, gameProperties, Clock.fixed(NOW, ZoneOffset.UTC));
 
         user = new User(100L, "alice", "Alice", null, NOW);
         ReflectionTestUtils.setField(user, "id", 1L);
@@ -187,7 +190,7 @@ class TelegramUpdateHandlerTest {
         ArgumentCaptor<InlineKeyboardMarkup> captor = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
         verify(api).editMessageText(eq(500L), eq(1L), anyString(), captor.capture());
         assertThat(callbacks(captor.getValue()))
-                .containsExactly("p_prefs:10", "participants_list");
+                .containsExactly("p_prefs:10", "p_withdraw:10", "participants_list");
     }
 
     @Test

@@ -5,6 +5,8 @@ public enum DissolutionReason {
     DECLINED,
     /** Пара не подтверждена обоими к дедлайну. */
     TIMEOUT,
+    /** Участник отказался от участия в условии. */
+    WITHDRAWN,
     /** Событие отменено администратором. */
     EVENT_CANCELLED
 }

@@ -6,6 +6,8 @@ package seraphim.dev.praprabot.registration;
 public enum ParticipantStatus {
     REGISTERED,
     CANCELLED,
+    /** Участник отказался от участия в условии (после закрытия регистрации). */
+    WITHDRAWN,
     /** Участнику назначена пара, ожидается подтверждение. */
     MATCHED,
     /** Пара подтверждена обоими участниками. */

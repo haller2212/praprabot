@@ -84,6 +84,12 @@ public class EventParticipant {
         this.updatedAt = now;
     }
 
+    public void withdraw(Instant now) {
+        this.status = ParticipantStatus.WITHDRAWN;
+        this.preferencesSubmittedAt = null;
+        this.updatedAt = now;
+    }
+
     public void reactivate(Instant now) {
         this.status = ParticipantStatus.REGISTERED;
         this.updatedAt = now;

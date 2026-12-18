@@ -16,6 +16,7 @@ import seraphim.dev.praprabot.confirmation.ConfirmationOutcome;
 import seraphim.dev.praprabot.confirmation.ConfirmationService;
 import seraphim.dev.praprabot.confirmation.PairView;
 import seraphim.dev.praprabot.confirmation.PairViewService;
+import seraphim.dev.praprabot.confirmation.WithdrawalService;
 import seraphim.dev.praprabot.event.EventService;
 import seraphim.dev.praprabot.event.GameEvent;
 import seraphim.dev.praprabot.notification.MessageService;
@@ -63,6 +64,7 @@ public class TelegramUpdateHandler {
     private final RegistrationService registration;
     private final PreferenceService preferences;
     private final ConfirmationService confirmations;
+    private final WithdrawalService withdrawalService;
     private final EventService events;
     private final PairViewService pairViews;
     private final MessageService messages;
@@ -202,6 +204,18 @@ public class TelegramUpdateHandler {
             onParticipantCancel(user, chatId, parseId(parts, 1));
         } else if (data.startsWith("p_prefs:")) {
             onPreferences(user, chatId, messageId, parseId(parts, 1));
+        } else if (data.startsWith("p_prefs_want:")) {
+            onSetPreference(user, chatId, messageId, parseId(parts, 1), parseId(parts, 2), "WANT");
+        } else if (data.startsWith("p_prefs_neutral:")) {
+            onSetPreference(user, chatId, messageId, parseId(parts, 1), parseId(parts, 2), "NEUTRAL");
+        } else if (data.startsWith("p_prefs_avoid:")) {
+            onSetPreference(user, chatId, messageId, parseId(parts, 1), parseId(parts, 2), "AVOID");
+        } else if (data.startsWith("p_prefs_clear:")) {
+            onClearPreferences(user, chatId, messageId, parseId(parts, 1));
+        } else if (data.startsWith("p_withdraw:")) {
+            onWithdrawRequest(user, chatId, messageId, parseId(parts, 1));
+        } else if (data.startsWith("p_withdraw_confirm:")) {
+            onWithdrawConfirm(user, chatId, parseId(parts, 1));
         } else if (data.startsWith("p_prefs_pos:")) {
             onTogglePreference(user, chatId, messageId, parseId(parts, 1), parseId(parts, 2), true);
         } else if (data.startsWith("p_prefs_neg:")) {
@@ -327,9 +341,15 @@ public class TelegramUpdateHandler {
         events.findPreferencesEvent().ifPresent(preferencesEvent -> {
             Optional<EventParticipant> preferencesRegistration =
                     registration.findParticipant(preferencesEvent, participant);
-            if (preferencesRegistration.isPresent()
-                    && preferencesRegistration.get().getStatus() == ParticipantStatus.REGISTERED) {
-                rows.add(row(button("button.preferences", "p_prefs:" + participant.getId())));
+            if (preferencesRegistration.isPresent()) {
+                ParticipantStatus preferencesStatus = preferencesRegistration.get().getStatus();
+                if (preferencesStatus == ParticipantStatus.REGISTERED) {
+                    rows.add(row(button("button.preferences", "p_prefs:" + participant.getId())));
+                }
+                if (preferencesStatus == ParticipantStatus.REGISTERED
+                        || preferencesStatus == ParticipantStatus.MATCHED) {
+                    rows.add(row(button("button.withdraw", "p_withdraw:" + participant.getId())));
+                }
             }
         });
 
@@ -428,6 +448,48 @@ public class TelegramUpdateHandler {
         onPreferences(user, chatId, messageId, participantId);
     }
 
+    private void onSetPreference(User user, long chatId, Long messageId,
+                                 long participantId, long targetParticipantId, String mode) {
+        Participant participant = requireOwned(user, participantId);
+        GameEvent event = events.findPreferencesEvent().orElseThrow(EventNotActiveException::new);
+        PreferenceSummary current = preferences.getPreferences(event, participant);
+
+        Set<Long> positiveTargets = new HashSet<>(current.positiveTargets());
+        Set<Long> negativeTargets = new HashSet<>(current.negativeTargets());
+        positiveTargets.remove(targetParticipantId);
+        negativeTargets.remove(targetParticipantId);
+        if ("WANT".equals(mode)) {
+            positiveTargets.add(targetParticipantId);
+        } else if ("AVOID".equals(mode)) {
+            negativeTargets.add(targetParticipantId);
+        }
+
+        preferences.replacePreferences(participant, positiveTargets, negativeTargets);
+        onPreferences(user, chatId, messageId, participantId);
+    }
+
+    private void onClearPreferences(User user, long chatId, Long messageId, long participantId) {
+        Participant participant = requireOwned(user, participantId);
+        GameEvent event = events.findPreferencesEvent().orElseThrow(EventNotActiveException::new);
+        preferences.replacePreferences(participant, Set.of(), Set.of());
+        onPreferences(user, chatId, messageId, participantId);
+    }
+
+    private void onWithdrawRequest(User user, long chatId, Long messageId, long participantId) {
+        Participant participant = requireOwned(user, participantId);
+        String text = messages.get("bot.withdraw_confirm", participant.fullName());
+        InlineKeyboardMarkup keyboard = InlineKeyboardMarkup.of(List.of(
+                row(button("button.withdraw_confirm", "p_withdraw_confirm:" + participantId)),
+                row(button("button.withdraw_cancel", "p_menu:" + participantId))));
+        reply(chatId, messageId, text, keyboard);
+    }
+
+    private void onWithdrawConfirm(User user, long chatId, long participantId) {
+        Participant participant = requireOwned(user, participantId);
+        withdrawalService.withdraw(participant);
+        sendTextWithParticipantMenu(chatId, messages.get("bot.withdrawn", participant.fullName()), participant);
+    }
+
     private void onMyPair(User user, long chatId, Long messageId, long participantId) {
         Participant participant = requireOwned(user, participantId);
         GameEvent event = events.requireCurrentEvent();
@@ -512,14 +574,20 @@ public class TelegramUpdateHandler {
         for (ParticipantView candidate : candidates) {
             boolean positive = summary.positiveTargets().contains(candidate.participantId());
             boolean negative = summary.negativeTargets().contains(candidate.participantId());
+            boolean neutral = !positive && !negative;
             rows.add(row(
                     new InlineKeyboardButton(
-                            buttonLabel(positive ? "✅" : "➕", candidate.displayName()),
-                            "p_prefs_pos:" + participantId + ":" + candidate.participantId()),
+                            (positive ? "✅ " : "") + candidate.displayName() + " — "
+                                    + messages.get("button.prefs_want"),
+                            "p_prefs_want:" + participantId + ":" + candidate.participantId()),
                     new InlineKeyboardButton(
-                            buttonLabel(negative ? "🚫" : "➖", candidate.displayName()),
-                            "p_prefs_neg:" + participantId + ":" + candidate.participantId())));
+                            (neutral ? "• " : "") + messages.get("button.prefs_neutral"),
+                            "p_prefs_neutral:" + participantId + ":" + candidate.participantId()),
+                    new InlineKeyboardButton(
+                            (negative ? "⛔ " : "") + messages.get("button.prefs_avoid"),
+                            "p_prefs_avoid:" + participantId + ":" + candidate.participantId())));
         }
+        rows.add(row(button("button.prefs_clear", "p_prefs_clear:" + participantId)));
         rows.add(row(button("button.to_participants", "participants_list")));
         return InlineKeyboardMarkup.of(rows);
     }
