@@ -3,12 +3,11 @@ package seraphim.dev.praprabot.matching;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import seraphim.dev.praprabot.common.config.GameProperties;
 import seraphim.dev.praprabot.common.exception.EventNotFoundException;
 import seraphim.dev.praprabot.common.exception.MatchingNotAllowedException;
 import seraphim.dev.praprabot.common.time.EventTask;
+import seraphim.dev.praprabot.common.time.EventTimeline;
 import seraphim.dev.praprabot.event.EventRepository;
 import seraphim.dev.praprabot.event.EventStageExecution;
 import seraphim.dev.praprabot.event.EventStageExecutionRepository;
@@ -24,6 +23,7 @@ import seraphim.dev.praprabot.registration.EventParticipantRepository;
 import seraphim.dev.praprabot.registration.ParticipantStatus;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -31,6 +31,10 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+/**
+ * Плановые раунды подбора: суббота 15:00, суббота 20:00, воскресенье 11:00.
+ * После 11:00 новые предложения не формируются.
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -38,6 +42,7 @@ public class PairingService {
 
     private static final List<PairStatus> ACTIVE_PAIR_STATUSES =
             List.of(PairStatus.PENDING, PairStatus.CONFIRMED);
+    private static final Duration LAST_ROUND_GRACE = Duration.ofMinutes(5);
 
     private final EventRepository events;
     private final EventParticipantRepository participants;
@@ -46,77 +51,40 @@ public class PairingService {
     private final EventStageExecutionRepository executions;
     private final MatchingService matchingService;
     private final NotificationService notificationService;
-    private final GameProperties properties;
     private final Clock clock;
 
     @Transactional
-    public PairingResult runPrimaryMatching(long eventId) {
+    public PairingResult runScheduledMatching(long eventId, EventTask task) {
+        if (task != EventTask.FIRST_MATCHING
+                && task != EventTask.SECOND_MATCHING
+                && task != EventTask.LAST_MATCHING) {
+            throw new IllegalArgumentException("Не раунд подбора: " + task);
+        }
         Instant now = clock.instant();
         GameEvent event = lockEvent(eventId);
+        EventTimeline timeline = event.timeline();
 
-        if (executions.existsByEventIdAndStage(eventId, EventTask.PREFERENCES_CLOSED)) {
+        if (executions.existsByEventIdAndStage(eventId, task)) {
             return existingResult(event);
         }
-
-        List<Pair> alreadyCreated = pairs.findByEventIdAndStatusIn(eventId, ACTIVE_PAIR_STATUSES);
-        if (!alreadyCreated.isEmpty()) {
-            executions.save(EventStageExecution.done(eventId, EventTask.PREFERENCES_CLOSED, now));
-            return new PairingResult(alreadyCreated, countUnmatched(event));
+        if (now.isBefore(task.dueAt(timeline))) {
+            throw new MatchingNotAllowedException("Раунд подбора ещё не наступил");
         }
-
-        if (now.isBefore(event.getStartAt())) {
-            throw new MatchingNotAllowedException("Событие ещё не началось");
-        }
-        if (!now.isBefore(event.timeline().matchingDeadline())) {
+        boolean allowed = switch (task) {
+            case FIRST_MATCHING, SECOND_MATCHING -> now.isBefore(timeline.lastMatchingAt());
+            case LAST_MATCHING -> now.isBefore(timeline.lastMatchingAt().plus(LAST_ROUND_GRACE));
+            default -> false;
+        };
+        if (!allowed) {
             throw new MatchingNotAllowedException("Окно подбора уже закрыто");
         }
-        if (!canRun(event, now)) {
-            throw new MatchingNotAllowedException("Ещё не все участники сохранили предпочтения");
-        }
 
         MatchingResult result = matchingService.computeForEvent(event);
         List<Pair> created = persistPairs(event, result, now);
-        executions.save(EventStageExecution.done(eventId, EventTask.PREFERENCES_CLOSED, now));
-
-        log.info("Распределение выполнено: eventId={}, pairs={}, unmatched={}",
-                eventId, created.size(), result.unmatchedUserIds().size());
+        executions.save(EventStageExecution.done(eventId, task, now));
+        log.info("Раунд подбора {}: eventId={}, pairs={}, unmatched={}",
+                task, eventId, created.size(), result.unmatchedUserIds().size());
         return new PairingResult(created, result.unmatchedUserIds().size());
-    }
-
-    @Transactional(propagation = Propagation.MANDATORY)
-    public List<Pair> rematchFreeParticipants(GameEvent event, Instant now) {
-        if (!now.isBefore(event.timeline().matchingDeadline())) {
-            return List.of();
-        }
-        MatchingResult result = matchingService.computeForEvent(event);
-        List<Pair> created = persistPairs(event, result, now);
-        if (!created.isEmpty()) {
-            log.info("Повторный подбор: eventId={}, pairs={}", event.getId(), created.size());
-        }
-        return created;
-    }
-
-    public boolean canRunPrimaryMatching(GameEvent event) {
-        Instant now = clock.instant();
-        if (now.isBefore(event.getStartAt())) {
-            return false;
-        }
-        if (!now.isBefore(event.timeline().matchingDeadline())) {
-            return false;
-        }
-        return canRun(event, now);
-    }
-
-    private boolean canRun(GameEvent event, Instant now) {
-        if (!now.isBefore(event.timeline().preferencesDeadline())) {
-            return true;
-        }
-        if (!properties.isEarlyMatchingEnabled()) {
-            return false;
-        }
-        List<EventParticipant> registered = participants.findByEventIdAndStatus(
-                event.getId(), ParticipantStatus.REGISTERED);
-        return !registered.isEmpty() && registered.stream().allMatch(EventParticipant::hasSubmittedPreferences);
     }
 
     private List<Pair> persistPairs(GameEvent event, MatchingResult result, Instant now) {
@@ -149,11 +117,8 @@ public class PairingService {
 
     private PairingResult existingResult(GameEvent event) {
         List<Pair> active = pairs.findByEventIdAndStatusIn(event.getId(), ACTIVE_PAIR_STATUSES);
-        return new PairingResult(active, countUnmatched(event));
-    }
-
-    private int countUnmatched(GameEvent event) {
-        return (int) participants.countByEventIdAndStatus(event.getId(), ParticipantStatus.REGISTERED);
+        int unmatched = (int) participants.countByEventIdAndStatus(event.getId(), ParticipantStatus.REGISTERED);
+        return new PairingResult(active, unmatched);
     }
 
     private GameEvent lockEvent(long eventId) {

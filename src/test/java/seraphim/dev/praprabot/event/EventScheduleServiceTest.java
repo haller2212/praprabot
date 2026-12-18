@@ -64,7 +64,7 @@ class EventScheduleServiceTest {
         assertThat(event).isNotNull();
         assertThat(event.getStartAt()).isEqualTo(FIRST_START);
         assertThat(event.getEndAt()).isEqualTo(FIRST_START.plus(Duration.ofDays(14)));
-        assertThat(event.getRegistrationOpenAt()).isEqualTo(FIRST_START.minus(Duration.ofHours(72)));
+        assertThat(event.getRegistrationOpenAt()).isEqualTo(FIRST_START.minus(Duration.ofDays(7).plusHours(4)));
         assertThat(event.getStatus()).isEqualTo(EventStatus.SCHEDULED);
         assertThat(event.getTimezone()).isEqualTo("UTC");
         assertThat(event.getCreatedAt()).isEqualTo(NOW);

@@ -27,6 +27,12 @@ public interface EventRepository extends JpaRepository<GameEvent, Long> {
     Optional<GameEvent> findFirstByRegistrationOpenAtLessThanEqualAndStartAtAfterAndStatusNotOrderByStartAtAsc(
             Instant registrationOpenAt, Instant startAt, EventStatus status);
 
+    /**
+     * Событие, у которого сейчас открыто окно предпочтений/списков.
+     */
+    Optional<GameEvent> findFirstByStartAtLessThanEqualAndStartAtGreaterThanAndStatusNotOrderByStartAtDesc(
+            Instant upperStart, Instant lowerStart, EventStatus status);
+
     List<GameEvent> findByStatusIn(Collection<EventStatus> statuses);
 
     /**

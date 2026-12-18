@@ -131,7 +131,7 @@ class PersistenceIntegrationTest {
     void registersParticipantForOpenEvent() {
         Instant now = Instant.now();
         GameEvent event = events.save(GameEvent.schedule(
-                EventTimeline.startingAt(now.plus(Duration.ofHours(1))), "UTC", EventStatus.SCHEDULED, now));
+                EventTimeline.startingAt(now.plus(Duration.ofHours(5))), "UTC", EventStatus.SCHEDULED, now));
         Participant participant = saveParticipant(saveUser(2001L, "registered"));
 
         RegistrationResult result = registrationService.register(participant);

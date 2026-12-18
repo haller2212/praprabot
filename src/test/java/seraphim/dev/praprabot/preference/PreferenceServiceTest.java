@@ -149,7 +149,7 @@ class PreferenceServiceTest {
     @Test
     void rejectsChangesAfterPreferencesDeadline() {
         GameEvent confirmationEvent = event(11L, NOW.minus(Duration.ofHours(25)));
-        when(eventService.findCurrentEvent()).thenReturn(Optional.of(confirmationEvent));
+        when(eventService.findPreferencesEvent()).thenReturn(Optional.of(confirmationEvent));
 
         assertThatThrownBy(() -> service.replacePreferences(participant, Set.of(2L), Set.of()))
                 .isInstanceOf(PreferencesClosedException.class);
@@ -159,7 +159,7 @@ class PreferenceServiceTest {
     @Test
     void rejectsChangesForParticipantWithoutRegisteredStatus() {
         registration.markMatched(START);
-        when(eventService.findCurrentEvent()).thenReturn(Optional.of(event));
+        when(eventService.findPreferencesEvent()).thenReturn(Optional.of(event));
         when(participants.findByEventIdAndParticipantId(10L, 1L)).thenReturn(Optional.of(registration));
 
         assertThatThrownBy(() -> service.replacePreferences(participant, Set.of(2L), Set.of()))
@@ -204,7 +204,7 @@ class PreferenceServiceTest {
     }
 
     private void stubActiveParticipant() {
-        when(eventService.findCurrentEvent()).thenReturn(Optional.of(event));
+        when(eventService.findPreferencesEvent()).thenReturn(Optional.of(event));
         when(participants.findByEventIdAndParticipantId(10L, 1L)).thenReturn(Optional.of(registration));
     }
 

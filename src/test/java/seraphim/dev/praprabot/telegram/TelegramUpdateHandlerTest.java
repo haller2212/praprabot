@@ -178,16 +178,16 @@ class TelegramUpdateHandlerTest {
         GameEvent event = event(20L, NOW.minus(Duration.ofHours(1)));
         EventParticipant entry = new EventParticipant(event, participant, NOW);
         when(events.findRegistrationOpenEvent()).thenReturn(Optional.empty());
-        when(events.findCurrentEvent()).thenReturn(Optional.of(event));
+        when(events.findPreferencesEvent()).thenReturn(Optional.of(event));
+        when(events.findCurrentEvent()).thenReturn(Optional.empty());
         when(registration.findParticipant(event, participant)).thenReturn(Optional.of(entry));
-        when(pairViews.currentPair(20L, 10L)).thenReturn(Optional.empty());
 
         handler.handle(callbackUpdate(15L, 500L, "p_menu:10"));
 
         ArgumentCaptor<InlineKeyboardMarkup> captor = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
         verify(api).editMessageText(eq(500L), eq(1L), anyString(), captor.capture());
         assertThat(callbacks(captor.getValue()))
-                .containsExactly("p_prefs:10", "p_participants:10", "participants_list");
+                .containsExactly("p_prefs:10", "participants_list");
     }
 
     @Test

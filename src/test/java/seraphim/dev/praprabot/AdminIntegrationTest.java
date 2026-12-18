@@ -13,6 +13,7 @@ import seraphim.dev.praprabot.admin.AdminEventView;
 import seraphim.dev.praprabot.admin.AdminPair;
 import seraphim.dev.praprabot.admin.AdminParticipant;
 import seraphim.dev.praprabot.admin.AdminService;
+import seraphim.dev.praprabot.common.time.EventTask;
 import seraphim.dev.praprabot.common.time.EventTimeline;
 import seraphim.dev.praprabot.event.EventRepository;
 import seraphim.dev.praprabot.event.EventStatus;
@@ -83,7 +84,7 @@ class AdminIntegrationTest {
     void showsCurrentEventStateAndParticipants() {
         GameEvent event = createEvent();
         createParticipants(event, 3);
-        pairingService.runPrimaryMatching(event.getId());
+        pairingService.runScheduledMatching(event.getId(), EventTask.FIRST_MATCHING);
 
         AdminEventView view = adminService.currentEvent().orElseThrow();
 
@@ -105,7 +106,7 @@ class AdminIntegrationTest {
     void emergencyCancellationDissolvesPairsAndCancelsEvent() {
         GameEvent event = createEvent();
         createParticipants(event, 2);
-        Pair pair = pairingService.runPrimaryMatching(event.getId()).createdPairs().getFirst();
+        Pair pair = pairingService.runScheduledMatching(event.getId(), EventTask.FIRST_MATCHING).createdPairs().getFirst();
 
         GameEvent cancelled = adminService.cancelCurrentEvent();
 

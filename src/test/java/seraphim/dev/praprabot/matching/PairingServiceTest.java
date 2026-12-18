@@ -7,7 +7,6 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
-import seraphim.dev.praprabot.common.config.GameProperties;
 import seraphim.dev.praprabot.common.exception.MatchingNotAllowedException;
 import seraphim.dev.praprabot.common.time.EventTask;
 import seraphim.dev.praprabot.common.time.EventTimeline;
@@ -22,10 +21,10 @@ import seraphim.dev.praprabot.pair.PairConfirmation;
 import seraphim.dev.praprabot.pair.PairConfirmationRepository;
 import seraphim.dev.praprabot.pair.PairRepository;
 import seraphim.dev.praprabot.pair.PairStatus;
+import seraphim.dev.praprabot.participant.Participant;
 import seraphim.dev.praprabot.registration.EventParticipant;
 import seraphim.dev.praprabot.registration.EventParticipantRepository;
 import seraphim.dev.praprabot.registration.ParticipantStatus;
-import seraphim.dev.praprabot.participant.Participant;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -65,68 +64,49 @@ class PairingServiceTest {
     @Mock
     private NotificationService notificationService;
 
-    private GameProperties properties;
     private PairingService service;
 
     @BeforeEach
     void setUp() {
-        properties = new GameProperties();
-        properties.setTimezone("UTC");
         service = new PairingService(events, participants, pairs, confirmations, executions,
-                matchingService, notificationService, properties, Clock.fixed(NOW, ZoneOffset.UTC));
+                matchingService, notificationService, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
-    void doesNotRunPrimaryMatchingEarlyWhenDisabled() {
+    void refusesRoundBeforeDueTime() {
         GameEvent event = event(10L, NOW.minus(Duration.ofHours(1)));
         when(events.findByIdForUpdate(10L)).thenReturn(Optional.of(event));
-        when(executions.existsByEventIdAndStage(10L, EventTask.PREFERENCES_CLOSED)).thenReturn(false);
-        when(pairs.findByEventIdAndStatusIn(eq(10L), anyList())).thenReturn(List.of());
+        when(executions.existsByEventIdAndStage(10L, EventTask.FIRST_MATCHING)).thenReturn(false);
 
-        assertThatThrownBy(() -> service.runPrimaryMatching(10L))
+        assertThatThrownBy(() -> service.runScheduledMatching(10L, EventTask.FIRST_MATCHING))
                 .isInstanceOf(MatchingNotAllowedException.class)
-                .hasMessageContaining("предпочтения");
+                .hasMessageContaining("не наступил");
         verifyNoInteractions(matchingService);
     }
 
     @Test
-    void runsEarlyWhenAllParticipantsSubmittedPreferences() {
-        properties.setEarlyMatchingEnabled(true);
-        GameEvent event = event(10L, NOW.minus(Duration.ofHours(1)));
-        EventParticipant participant = new EventParticipant(event, participant(1L), NOW.minus(Duration.ofHours(2)));
-        participant.markPreferencesSubmitted(NOW.minus(Duration.ofHours(1)));
-
+    void refusesRoundAfterLastMatchingWindow() {
+        GameEvent event = event(10L, NOW.minus(Duration.ofHours(60)));
         when(events.findByIdForUpdate(10L)).thenReturn(Optional.of(event));
-        when(executions.existsByEventIdAndStage(10L, EventTask.PREFERENCES_CLOSED)).thenReturn(false);
-        when(pairs.findByEventIdAndStatusIn(eq(10L), anyList())).thenReturn(List.of());
-        when(participants.findByEventIdAndStatus(10L, ParticipantStatus.REGISTERED))
-                .thenReturn(List.of(participant));
-        when(matchingService.computeForEvent(event)).thenReturn(
-                new MatchingResult(List.of(), List.of(1L), new MatchingScore(0, 0, 0, 0)));
-        when(executions.save(any(EventStageExecution.class)))
-                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(executions.existsByEventIdAndStage(10L, EventTask.SECOND_MATCHING)).thenReturn(false);
 
-        PairingResult result = service.runPrimaryMatching(10L);
-
-        assertThat(result.createdPairs()).isEmpty();
-        assertThat(result.unmatchedParticipants()).isEqualTo(1);
-        ArgumentCaptor<EventStageExecution> captor = ArgumentCaptor.forClass(EventStageExecution.class);
-        verify(executions).save(captor.capture());
-        assertThat(captor.getValue().getStage()).isEqualTo(EventTask.PREFERENCES_CLOSED);
+        assertThatThrownBy(() -> service.runScheduledMatching(10L, EventTask.SECOND_MATCHING))
+                .isInstanceOf(MatchingNotAllowedException.class)
+                .hasMessageContaining("закрыто");
+        verifyNoInteractions(matchingService);
     }
 
     @Test
-    void returnsExistingPairsInsteadOfCreatingDuplicates() {
+    void returnsExistingPairsWhenRoundAlreadyExecuted() {
         GameEvent event = event(10L, NOW.minus(Duration.ofHours(25)));
         Pair existing = Pair.pending(10L, 1L, 2L, NOW.minus(Duration.ofHours(1)));
-
         when(events.findByIdForUpdate(10L)).thenReturn(Optional.of(event));
-        when(executions.existsByEventIdAndStage(10L, EventTask.PREFERENCES_CLOSED)).thenReturn(true);
+        when(executions.existsByEventIdAndStage(10L, EventTask.FIRST_MATCHING)).thenReturn(true);
         when(pairs.findByEventIdAndStatusIn(10L, List.of(PairStatus.PENDING, PairStatus.CONFIRMED)))
                 .thenReturn(List.of(existing));
         when(participants.countByEventIdAndStatus(10L, ParticipantStatus.REGISTERED)).thenReturn(0L);
 
-        PairingResult result = service.runPrimaryMatching(10L);
+        PairingResult result = service.runScheduledMatching(10L, EventTask.FIRST_MATCHING);
 
         assertThat(result.createdPairs()).containsExactly(existing);
         verifyNoInteractions(matchingService);
@@ -134,27 +114,13 @@ class PairingServiceTest {
     }
 
     @Test
-    void refusesToRunAfterMatchingDeadline() {
-        GameEvent event = event(10L, NOW.minus(Duration.ofHours(49)));
-        when(events.findByIdForUpdate(10L)).thenReturn(Optional.of(event));
-        when(executions.existsByEventIdAndStage(10L, EventTask.PREFERENCES_CLOSED)).thenReturn(false);
-        when(pairs.findByEventIdAndStatusIn(eq(10L), anyList())).thenReturn(List.of());
-
-        assertThatThrownBy(() -> service.runPrimaryMatching(10L))
-                .isInstanceOf(MatchingNotAllowedException.class)
-                .hasMessageContaining("закрыто");
-        verifyNoInteractions(matchingService);
-    }
-
-    @Test
-    void persistsPairsAndConfirmations() {
+    void persistsPairsAndConfirmationsInDueRound() {
         GameEvent event = event(10L, NOW.minus(Duration.ofHours(25)));
         EventParticipant first = new EventParticipant(event, participant(1L), NOW.minus(Duration.ofHours(25)));
         EventParticipant second = new EventParticipant(event, participant(2L), NOW.minus(Duration.ofHours(25)));
 
         when(events.findByIdForUpdate(10L)).thenReturn(Optional.of(event));
-        when(executions.existsByEventIdAndStage(10L, EventTask.PREFERENCES_CLOSED)).thenReturn(false);
-        when(pairs.findByEventIdAndStatusIn(eq(10L), anyList())).thenReturn(List.of());
+        when(executions.existsByEventIdAndStage(10L, EventTask.FIRST_MATCHING)).thenReturn(false);
         when(matchingService.computeForEvent(event)).thenReturn(new MatchingResult(
                 List.of(new MatchingEdge(1L, 2L)), List.of(), new MatchingScore(1, 0, 0, 0)));
         when(participants.findWithParticipantByEventIdAndStatusIn(10L, List.of(ParticipantStatus.REGISTERED)))
@@ -169,12 +135,31 @@ class PairingServiceTest {
         when(executions.save(any(EventStageExecution.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        PairingResult result = service.runPrimaryMatching(10L);
+        PairingResult result = service.runScheduledMatching(10L, EventTask.FIRST_MATCHING);
 
         assertThat(result.createdPairs()).hasSize(1);
         assertThat(first.getStatus()).isEqualTo(ParticipantStatus.MATCHED);
         assertThat(second.getStatus()).isEqualTo(ParticipantStatus.MATCHED);
         verify(confirmations, times(2)).save(any(PairConfirmation.class));
+        ArgumentCaptor<EventStageExecution> captor = ArgumentCaptor.forClass(EventStageExecution.class);
+        verify(executions).save(captor.capture());
+        assertThat(captor.getValue().getStage()).isEqualTo(EventTask.FIRST_MATCHING);
+        verify(notificationService).pairAssigned(any(Pair.class), any(Participant.class), any(Participant.class));
+    }
+
+    @Test
+    void secondRoundRunsBeforeLastMatching() {
+        GameEvent event = event(10L, NOW.minus(Duration.ofHours(25)));
+        when(events.findByIdForUpdate(10L)).thenReturn(Optional.of(event));
+        when(executions.existsByEventIdAndStage(10L, EventTask.SECOND_MATCHING)).thenReturn(false);
+        when(matchingService.computeForEvent(event)).thenReturn(
+                new MatchingResult(List.of(), List.of(), new MatchingScore(0, 0, 0, 0)));
+        when(executions.save(any(EventStageExecution.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        PairingResult result = service.runScheduledMatching(10L, EventTask.SECOND_MATCHING);
+
+        assertThat(result.createdPairs()).isEmpty();
         verify(executions).save(any(EventStageExecution.class));
     }
 

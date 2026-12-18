@@ -108,7 +108,7 @@ class ConfirmationIntegrationTest {
         GameEvent event = createEvent(now.minus(Duration.ofHours(25)), EventStatus.ACTIVE);
         List<Participant> created = createParticipants(event, 4);
 
-        PairingResult first = pairingService.runPrimaryMatching(event.getId());
+        PairingResult first = pairingService.runScheduledMatching(event.getId(), EventTask.FIRST_MATCHING);
 
         assertThat(first.createdPairs()).hasSize(2);
         assertThat(first.unmatchedParticipants()).isZero();
@@ -119,7 +119,7 @@ class ConfirmationIntegrationTest {
                 assertThat(confirmations.findByPairId(pair.getId())).hasSize(2));
         assertThat(created).hasSize(4);
 
-        PairingResult repeated = pairingService.runPrimaryMatching(event.getId());
+        PairingResult repeated = pairingService.runScheduledMatching(event.getId(), EventTask.FIRST_MATCHING);
 
         assertThat(repeated.createdPairs()).hasSize(2);
         assertThat(pairs.findByEventIdAndStatusIn(event.getId(), activeStatuses())).hasSize(2);
@@ -130,7 +130,7 @@ class ConfirmationIntegrationTest {
         Instant now = Instant.now();
         GameEvent event = createEvent(now.minus(Duration.ofHours(25)), EventStatus.ACTIVE);
         createParticipants(event, 2);
-        Pair pair = pairingService.runPrimaryMatching(event.getId()).createdPairs().getFirst();
+        Pair pair = pairingService.runScheduledMatching(event.getId(), EventTask.FIRST_MATCHING).createdPairs().getFirst();
 
         ConfirmationOutcome first = confirmationService.confirm(pair.getParticipant1Id(), pair.getId());
 
@@ -154,7 +154,7 @@ class ConfirmationIntegrationTest {
         GameEvent event = createEvent(now.minus(Duration.ofHours(25)), EventStatus.ACTIVE);
         createParticipants(event, 5);
 
-        PairingResult initial = pairingService.runPrimaryMatching(event.getId());
+        PairingResult initial = pairingService.runScheduledMatching(event.getId(), EventTask.FIRST_MATCHING);
         assertThat(initial.createdPairs()).hasSize(2);
         assertThat(initial.unmatchedParticipants()).isEqualTo(1);
 
@@ -224,7 +224,7 @@ class ConfirmationIntegrationTest {
         Instant now = Instant.now();
         GameEvent event = createEvent(now.minus(Duration.ofHours(25)), EventStatus.ACTIVE);
         List<Participant> created = createParticipants(event, 2);
-        Pair pair = pairingService.runPrimaryMatching(event.getId()).createdPairs().getFirst();
+        Pair pair = pairingService.runScheduledMatching(event.getId(), EventTask.FIRST_MATCHING).createdPairs().getFirst();
 
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);

@@ -7,11 +7,11 @@ import org.springframework.stereotype.Component;
 import seraphim.dev.praprabot.admin.AdminCommandHandler;
 import seraphim.dev.praprabot.common.config.GameProperties;
 import seraphim.dev.praprabot.common.exception.DomainException;
+import seraphim.dev.praprabot.common.exception.EventNotActiveException;
 import seraphim.dev.praprabot.common.exception.NotRegisteredException;
 import seraphim.dev.praprabot.common.exception.ParticipantAccessDeniedException;
 import seraphim.dev.praprabot.common.exception.PreferencesClosedException;
 import seraphim.dev.praprabot.common.exception.RegistrationClosedException;
-import seraphim.dev.praprabot.common.time.EventStage;
 import seraphim.dev.praprabot.confirmation.ConfirmationOutcome;
 import seraphim.dev.praprabot.confirmation.ConfirmationService;
 import seraphim.dev.praprabot.confirmation.PairView;
@@ -324,6 +324,15 @@ public class TelegramUpdateHandler {
                     : button("button.register", "p_register:" + participant.getId())));
         }
 
+        events.findPreferencesEvent().ifPresent(preferencesEvent -> {
+            Optional<EventParticipant> preferencesRegistration =
+                    registration.findParticipant(preferencesEvent, participant);
+            if (preferencesRegistration.isPresent()
+                    && preferencesRegistration.get().getStatus() == ParticipantStatus.REGISTERED) {
+                rows.add(row(button("button.preferences", "p_prefs:" + participant.getId())));
+            }
+        });
+
         Optional<GameEvent> currentEvent = events.findCurrentEvent();
         if (currentEvent.isPresent()) {
             GameEvent event = currentEvent.get();
@@ -334,10 +343,6 @@ public class TelegramUpdateHandler {
                         || status == ParticipantStatus.MATCHED
                         || status == ParticipantStatus.CONFIRMED;
                 if (active) {
-                    if (event.stageAt(now) == EventStage.PREFERENCES
-                            && status == ParticipantStatus.REGISTERED) {
-                        rows.add(row(button("button.preferences", "p_prefs:" + participant.getId())));
-                    }
                     if (pairViews.currentPair(event.getId(), participant.getId()).isPresent()) {
                         rows.add(row(button("button.my_pair", "p_my_pair:" + participant.getId())));
                     }
@@ -387,7 +392,7 @@ public class TelegramUpdateHandler {
 
     private void onPreferences(User user, long chatId, Long messageId, long participantId) {
         Participant participant = requireOwned(user, participantId);
-        GameEvent event = events.requireCurrentEvent();
+        GameEvent event = events.findPreferencesEvent().orElseThrow(EventNotActiveException::new);
         EventParticipant registrationEntry = registration.findParticipant(event, participant)
                 .orElseThrow(NotRegisteredException::new);
         if (!registrationEntry.isRegistered()) {
@@ -404,7 +409,7 @@ public class TelegramUpdateHandler {
     private void onTogglePreference(User user, long chatId, Long messageId,
                                     long participantId, long targetParticipantId, boolean positive) {
         Participant participant = requireOwned(user, participantId);
-        GameEvent event = events.requireCurrentEvent();
+        GameEvent event = events.findPreferencesEvent().orElseThrow(EventNotActiveException::new);
         PreferenceSummary current = preferences.getPreferences(event, participant);
 
         Set<Long> positiveTargets = new HashSet<>(current.positiveTargets());

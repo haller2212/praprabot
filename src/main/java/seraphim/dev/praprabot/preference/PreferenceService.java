@@ -46,7 +46,7 @@ public class PreferenceService {
                                                 Set<Long> negativeTargets) {
         requirePersisted(participant);
         Instant now = clock.instant();
-        GameEvent event = eventService.findCurrentEvent().orElseThrow(EventNotActiveException::new);
+        GameEvent event = eventService.findPreferencesEvent().orElseThrow(EventNotActiveException::new);
 
         if (event.stageAt(now) != EventStage.PREFERENCES) {
             throw new PreferencesClosedException();

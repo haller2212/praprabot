@@ -26,7 +26,20 @@ public class EventService {
     public Optional<GameEvent> findRegistrationOpenEvent() {
         Instant now = clock.instant();
         return events.findFirstByRegistrationOpenAtLessThanEqualAndStartAtAfterAndStatusNotOrderByStartAtAsc(
-                now, now, EventStatus.CANCELLED);
+                now, now.plus(EventTimeline.PREPARATION_LEAD), EventStatus.CANCELLED);
+    }
+
+    /**
+     * Событие, для которого сейчас открыты персональные списки и предпочтения.
+     * Может отличаться от текущего активного события в пятницу вечером.
+     */
+    @Transactional(readOnly = true)
+    public Optional<GameEvent> findPreferencesEvent() {
+        Instant now = clock.instant();
+        return events.findFirstByStartAtLessThanEqualAndStartAtGreaterThanAndStatusNotOrderByStartAtDesc(
+                now.plus(EventTimeline.PREPARATION_LEAD),
+                now.minus(EventTimeline.PREFERENCES_WINDOW),
+                EventStatus.CANCELLED);
     }
 
     /**

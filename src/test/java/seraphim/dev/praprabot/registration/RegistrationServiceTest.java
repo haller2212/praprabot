@@ -34,7 +34,7 @@ import static org.mockito.Mockito.when;
 class RegistrationServiceTest {
 
     private static final Instant START = Instant.parse("2026-12-10T18:00:00Z");
-    private static final Instant NOW = START.minus(Duration.ofHours(1));
+    private static final Instant NOW = START.minus(Duration.ofHours(5));
 
     @Mock
     private EventService eventService;

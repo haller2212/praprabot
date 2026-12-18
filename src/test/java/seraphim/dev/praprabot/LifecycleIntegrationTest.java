@@ -16,6 +16,8 @@ import seraphim.dev.praprabot.event.EventRepository;
 import seraphim.dev.praprabot.event.EventStageExecutionRepository;
 import seraphim.dev.praprabot.event.EventStatus;
 import seraphim.dev.praprabot.event.GameEvent;
+import seraphim.dev.praprabot.listing.EventListEntryRepository;
+import seraphim.dev.praprabot.listing.EventListVersionRepository;
 import seraphim.dev.praprabot.pair.PairRepository;
 import seraphim.dev.praprabot.participant.Participant;
 import seraphim.dev.praprabot.participant.ParticipantRepository;
@@ -75,6 +77,12 @@ class LifecycleIntegrationTest {
     private UserRepository users;
 
     @Autowired
+    private EventListVersionRepository listVersions;
+
+    @Autowired
+    private EventListEntryRepository listEntries;
+
+    @Autowired
     private ParticipantRepository participantRepository;
 
     @Autowired
@@ -88,12 +96,14 @@ class LifecycleIntegrationTest {
 
         lifecycleService.processDueEvents();
 
-        assertThat(executions.existsByEventIdAndStage(event.getId(), EventTask.EVENT_STARTED)).isTrue();
-        assertThat(executions.existsByEventIdAndStage(event.getId(), EventTask.PREFERENCES_CLOSED)).isTrue();
+        assertThat(executions.existsByEventIdAndStage(event.getId(), EventTask.LISTS_OPENED)).isTrue();
+        assertThat(executions.existsByEventIdAndStage(event.getId(), EventTask.FIRST_MATCHING)).isTrue();
         assertThat(pairs.findByEventIdAndStatusIn(event.getId(),
                 List.of(PairStatus.PENDING, PairStatus.CONFIRMED))).hasSize(2);
         assertThat(participants.findByEventIdAndStatus(event.getId(), ParticipantStatus.MATCHED))
                 .hasSize(4);
+        assertThat(listVersions.findTopByEventIdOrderByVersionDesc(event.getId())).isPresent();
+        assertThat(listEntries.count()).isEqualTo(12);
 
         lifecycleService.processDueEvents();
 
