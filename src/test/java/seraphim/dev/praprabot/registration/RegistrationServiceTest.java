@@ -3,7 +3,6 @@ package seraphim.dev.praprabot.registration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -13,7 +12,7 @@ import seraphim.dev.praprabot.common.time.EventTimeline;
 import seraphim.dev.praprabot.event.EventService;
 import seraphim.dev.praprabot.event.EventStatus;
 import seraphim.dev.praprabot.event.GameEvent;
-import seraphim.dev.praprabot.user.User;
+import seraphim.dev.praprabot.participant.Participant;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -39,45 +38,42 @@ class RegistrationServiceTest {
 
     @Mock
     private EventService eventService;
-
     @Mock
     private EventParticipantRepository participants;
 
     private RegistrationService service;
     private GameEvent event;
-    private User user;
+    private Participant participant;
 
     @BeforeEach
     void setUp() {
         service = new RegistrationService(eventService, participants, Clock.fixed(NOW, ZoneOffset.UTC));
         event = event(10L, START);
-        user = user(1L);
+        participant = participant(1L);
     }
 
     @Test
     void registersNewParticipant() {
         when(eventService.findRegistrationOpenEvent()).thenReturn(Optional.of(event));
-        when(participants.findByEventIdAndUserId(10L, 1L)).thenReturn(Optional.empty());
-        when(eventService.findPreviousEvent(event)).thenReturn(Optional.empty());
+        when(participants.findByEventIdAndParticipantId(10L, 1L)).thenReturn(Optional.empty());
         when(participants.save(any(EventParticipant.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        RegistrationResult result = service.register(user);
+        RegistrationResult result = service.register(participant);
 
         assertThat(result.changed()).isTrue();
         assertThat(result.event()).isSameAs(event);
         assertThat(result.participant().getStatus()).isEqualTo(ParticipantStatus.REGISTERED);
-        assertThat(result.participant().isPriority()).isFalse();
         assertThat(result.participant().getCreatedAt()).isEqualTo(NOW);
-        assertThat(result.participant().getUser()).isSameAs(user);
+        assertThat(result.participant().getParticipant()).isSameAs(participant);
     }
 
     @Test
     void repeatedRegistrationIsIdempotent() {
-        EventParticipant existing = new EventParticipant(event, user, null, NOW.minus(Duration.ofDays(1)));
+        EventParticipant existing = new EventParticipant(event, participant, NOW.minus(Duration.ofDays(1)));
         when(eventService.findRegistrationOpenEvent()).thenReturn(Optional.of(event));
-        when(participants.findByEventIdAndUserId(10L, 1L)).thenReturn(Optional.of(existing));
+        when(participants.findByEventIdAndParticipantId(10L, 1L)).thenReturn(Optional.of(existing));
 
-        RegistrationResult result = service.register(user);
+        RegistrationResult result = service.register(participant);
 
         assertThat(result.changed()).isFalse();
         assertThat(result.participant()).isSameAs(existing);
@@ -86,91 +82,46 @@ class RegistrationServiceTest {
 
     @Test
     void reRegistersAfterCancellation() {
-        EventParticipant existing = new EventParticipant(event, user, null, NOW.minus(Duration.ofDays(1)));
+        EventParticipant existing = new EventParticipant(event, participant, NOW.minus(Duration.ofDays(1)));
         existing.cancel(NOW.minus(Duration.ofHours(2)));
         when(eventService.findRegistrationOpenEvent()).thenReturn(Optional.of(event));
-        when(participants.findByEventIdAndUserId(10L, 1L)).thenReturn(Optional.of(existing));
+        when(participants.findByEventIdAndParticipantId(10L, 1L)).thenReturn(Optional.of(existing));
 
-        RegistrationResult result = service.register(user);
+        RegistrationResult result = service.register(participant);
 
         assertThat(result.changed()).isTrue();
         assertThat(existing.getStatus()).isEqualTo(ParticipantStatus.REGISTERED);
     }
 
     @Test
-    void carriesPriorityFromPreviousEvent() {
-        GameEvent previous = event(9L, START.minus(Duration.ofDays(14)));
-        EventParticipant previousParticipant =
-                new EventParticipant(previous, user, PrioritySource.WITHOUT_PAIR_AT_DEADLINE,
-                        NOW.minus(Duration.ofDays(10)));
-        previousParticipant.markWithoutPair(NOW.minus(Duration.ofDays(10)));
-
-        when(eventService.findRegistrationOpenEvent()).thenReturn(Optional.of(event));
-        when(participants.findByEventIdAndUserId(10L, 1L)).thenReturn(Optional.empty());
-        when(eventService.findPreviousEvent(event)).thenReturn(Optional.of(previous));
-        when(participants.findByEventIdAndUserId(9L, 1L)).thenReturn(Optional.of(previousParticipant));
-        when(participants.save(any(EventParticipant.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
-        service.register(user);
-
-        ArgumentCaptor<EventParticipant> captor = ArgumentCaptor.forClass(EventParticipant.class);
-        verify(participants).save(captor.capture());
-        assertThat(captor.getValue().isPriority()).isTrue();
-        assertThat(captor.getValue().getPrioritySource()).isEqualTo(PrioritySource.WITHOUT_PAIR_AT_DEADLINE);
-    }
-
-    @Test
-    void doesNotCarryPriorityWhenPreviousPairWasConfirmed() {
-        GameEvent previous = event(9L, START.minus(Duration.ofDays(14)));
-        EventParticipant previousParticipant =
-                new EventParticipant(previous, user, PrioritySource.WITHOUT_PAIR_AT_DEADLINE,
-                        NOW.minus(Duration.ofDays(10)));
-        previousParticipant.markConfirmed(NOW.minus(Duration.ofDays(9)));
-
-        when(eventService.findRegistrationOpenEvent()).thenReturn(Optional.of(event));
-        when(participants.findByEventIdAndUserId(10L, 1L)).thenReturn(Optional.empty());
-        when(eventService.findPreviousEvent(event)).thenReturn(Optional.of(previous));
-        when(participants.findByEventIdAndUserId(9L, 1L)).thenReturn(Optional.of(previousParticipant));
-        when(participants.save(any(EventParticipant.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
-        service.register(user);
-
-        ArgumentCaptor<EventParticipant> captor = ArgumentCaptor.forClass(EventParticipant.class);
-        verify(participants).save(captor.capture());
-        assertThat(captor.getValue().isPriority()).isFalse();
-    }
-
-    @Test
     void rejectsRegistrationWhenNoEventIsOpen() {
         when(eventService.findRegistrationOpenEvent()).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.register(user))
+        assertThatThrownBy(() -> service.register(participant))
                 .isInstanceOf(RegistrationClosedException.class);
         verify(participants, never()).save(any());
     }
 
     @Test
-    void cancelsRegistrationAndDropsPriority() {
-        EventParticipant existing = new EventParticipant(
-                event, user, PrioritySource.WITHOUT_PAIR_AT_DEADLINE, NOW.minus(Duration.ofDays(1)));
+    void cancelsRegistration() {
+        EventParticipant existing = new EventParticipant(event, participant, NOW.minus(Duration.ofDays(1)));
         when(eventService.findRegistrationOpenEvent()).thenReturn(Optional.of(event));
-        when(participants.findByEventIdAndUserId(10L, 1L)).thenReturn(Optional.of(existing));
+        when(participants.findByEventIdAndParticipantId(10L, 1L)).thenReturn(Optional.of(existing));
 
-        RegistrationResult result = service.cancel(user);
+        RegistrationResult result = service.cancel(participant);
 
         assertThat(result.changed()).isTrue();
         assertThat(existing.getStatus()).isEqualTo(ParticipantStatus.CANCELLED);
-        assertThat(existing.isPriority()).isFalse();
     }
 
     @Test
     void repeatedCancellationIsIdempotent() {
-        EventParticipant existing = new EventParticipant(event, user, null, NOW.minus(Duration.ofDays(1)));
+        EventParticipant existing = new EventParticipant(event, participant, NOW.minus(Duration.ofDays(1)));
         existing.cancel(NOW.minus(Duration.ofHours(2)));
         when(eventService.findRegistrationOpenEvent()).thenReturn(Optional.of(event));
-        when(participants.findByEventIdAndUserId(10L, 1L)).thenReturn(Optional.of(existing));
+        when(participants.findByEventIdAndParticipantId(10L, 1L)).thenReturn(Optional.of(existing));
 
-        RegistrationResult result = service.cancel(user);
+        RegistrationResult result = service.cancel(participant);
 
         assertThat(result.changed()).isFalse();
     }
@@ -178,9 +129,9 @@ class RegistrationServiceTest {
     @Test
     void rejectsCancellationWhenNotRegistered() {
         when(eventService.findRegistrationOpenEvent()).thenReturn(Optional.of(event));
-        when(participants.findByEventIdAndUserId(10L, 1L)).thenReturn(Optional.empty());
+        when(participants.findByEventIdAndParticipantId(10L, 1L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.cancel(user))
+        assertThatThrownBy(() -> service.cancel(participant))
                 .isInstanceOf(NotRegisteredException.class);
     }
 
@@ -188,19 +139,19 @@ class RegistrationServiceTest {
     void rejectsCancellationAfterRegistrationClosed() {
         when(eventService.findRegistrationOpenEvent()).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.cancel(user))
+        assertThatThrownBy(() -> service.cancel(participant))
                 .isInstanceOf(RegistrationClosedException.class);
     }
 
     @Test
-    void listsOnlyActiveParticipantsWithDisplayNames() {
-        EventParticipant participant = new EventParticipant(event, user, null, NOW.minus(Duration.ofDays(1)));
-        when(participants.findWithUserByEventIdAndStatusIn(eq(10L), anyCollection()))
-                .thenReturn(List.of(participant));
+    void listsOnlyActiveParticipantsWithNames() {
+        EventParticipant registration = new EventParticipant(event, participant, NOW.minus(Duration.ofDays(1)));
+        when(participants.findWithParticipantByEventIdAndStatusIn(eq(10L), anyCollection()))
+                .thenReturn(List.of(registration));
 
         List<ParticipantView> result = service.listParticipants(event);
 
-        assertThat(result).containsExactly(new ParticipantView(1L, "@user1", "user1"));
+        assertThat(result).containsExactly(new ParticipantView(1L, "First Last", null));
     }
 
     private static GameEvent event(long id, Instant startAt) {
@@ -209,9 +160,9 @@ class RegistrationServiceTest {
         return event;
     }
 
-    private static User user(long id) {
-        User user = new User(1000L + id, "user" + id, "First", "Last", NOW);
-        ReflectionTestUtils.setField(user, "id", id);
-        return user;
+    private static Participant participant(long id) {
+        Participant participant = new Participant("Last", "First", null, null, "contact", false, null, null, NOW);
+        ReflectionTestUtils.setField(participant, "id", id);
+        return participant;
     }
 }

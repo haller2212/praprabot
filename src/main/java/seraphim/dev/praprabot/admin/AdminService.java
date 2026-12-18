@@ -13,11 +13,11 @@ import seraphim.dev.praprabot.pair.DissolutionReason;
 import seraphim.dev.praprabot.pair.Pair;
 import seraphim.dev.praprabot.pair.PairRepository;
 import seraphim.dev.praprabot.pair.PairStatus;
+import seraphim.dev.praprabot.participant.Participant;
+import seraphim.dev.praprabot.participant.ParticipantRepository;
 import seraphim.dev.praprabot.registration.EventParticipant;
 import seraphim.dev.praprabot.registration.EventParticipantRepository;
 import seraphim.dev.praprabot.registration.ParticipantStatus;
-import seraphim.dev.praprabot.user.User;
-import seraphim.dev.praprabot.user.UserRepository;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -29,9 +29,6 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-/**
- * Чтение состояния событий и аварийные действия администратора.
- */
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -41,7 +38,7 @@ public class AdminService {
     private final EventRepository events;
     private final EventParticipantRepository participants;
     private final PairRepository pairs;
-    private final UserRepository users;
+    private final ParticipantRepository participantRepository;
     private final NotificationService notifications;
     private final Clock clock;
 
@@ -62,42 +59,41 @@ public class AdminService {
 
     @Transactional(readOnly = true)
     public List<AdminParticipant> participants(long eventId) {
-        return participants.findWithUserByEventIdAndStatusIn(
+        return participants.findWithParticipantByEventIdAndStatusIn(
                         eventId, Arrays.asList(ParticipantStatus.values()))
                 .stream()
-                .map(participant -> new AdminParticipant(
-                        participant.getUser().getId(),
-                        participant.getUser().displayName(),
-                        participant.getStatus(),
-                        participant.isPriority(),
-                        participant.getCreatedAt()))
+                .map(registration -> {
+                    Participant participant = registration.getParticipant();
+                    return new AdminParticipant(
+                            participant.getId(),
+                            participant.fullName(),
+                            registration.getStatus(),
+                            participant.getWaitingPriority() > 0,
+                            registration.getCreatedAt());
+                })
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<AdminPair> pairs(long eventId) {
         List<Pair> eventPairs = pairs.findByEventIdOrderById(eventId);
-        Set<Long> userIds = eventPairs.stream()
-                .flatMap(pair -> List.of(pair.getUser1Id(), pair.getUser2Id()).stream())
+        Set<Long> participantIds = eventPairs.stream()
+                .flatMap(pair -> List.of(pair.getParticipant1Id(), pair.getParticipant2Id()).stream())
                 .collect(Collectors.toSet());
-        Map<Long, User> byId = users.findAllById(userIds).stream()
-                .collect(Collectors.toMap(User::getId, Function.identity()));
+        Map<Long, Participant> byId = participantRepository.findAllById(participantIds).stream()
+                .collect(Collectors.toMap(Participant::getId, Function.identity()));
 
         return eventPairs.stream()
                 .map(pair -> new AdminPair(
                         pair.getId(),
-                        nameOf(byId, pair.getUser1Id()),
-                        nameOf(byId, pair.getUser2Id()),
+                        nameOf(byId, pair.getParticipant1Id()),
+                        nameOf(byId, pair.getParticipant2Id()),
                         pair.getStatus(),
                         pair.getCreatedAt(),
                         pair.getDissolvedAt()))
                 .toList();
     }
 
-    /**
-     * Аварийная отмена события: парам проставляется EVENT_CANCELLED, участники
-     * получают уведомление. История сохраняется.
-     */
     @Transactional
     public GameEvent cancelCurrentEvent() {
         GameEvent event = eventService.findCurrentEvent()
@@ -129,8 +125,8 @@ public class AdminService {
                 pairs.countByEventIdAndStatus(event.getId(), PairStatus.DISSOLVED));
     }
 
-    private static String nameOf(Map<Long, User> users, long userId) {
-        User user = users.get(userId);
-        return user != null ? user.displayName() : "user#" + userId;
+    private static String nameOf(Map<Long, Participant> participants, long participantId) {
+        Participant participant = participants.get(participantId);
+        return participant != null ? participant.fullName() : "participant#" + participantId;
     }
 }

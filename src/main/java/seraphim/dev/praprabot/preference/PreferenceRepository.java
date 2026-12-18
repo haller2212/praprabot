@@ -9,17 +9,13 @@ import java.util.List;
 
 public interface PreferenceRepository extends JpaRepository<Preference, Long> {
 
-    List<Preference> findByEventIdAndUserId(Long eventId, Long userId);
+    List<Preference> findByEventIdAndParticipantId(Long eventId, Long participantId);
 
     List<Preference> findByEventId(Long eventId);
 
-    /**
-     * Массовое удаление, чтобы замена набора предпочтений не конфликтовала с
-     * уникальным индексом (Hibernate выполняет вставки раньше удалений при flush).
-     */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("delete from Preference p where p.eventId = :eventId and p.userId = :userId")
-    int deleteAllForParticipant(@Param("eventId") Long eventId, @Param("userId") Long userId);
+    @Query("delete from Preference p where p.eventId = :eventId and p.participantId = :participantId")
+    int deleteAllForParticipant(@Param("eventId") Long eventId, @Param("participantId") Long participantId);
 
-    long countByEventIdAndUserIdAndValue(Long eventId, Long userId, PreferenceValue value);
+    long countByEventIdAndParticipantIdAndValue(Long eventId, Long participantId, PreferenceValue value);
 }

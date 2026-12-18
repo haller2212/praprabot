@@ -20,7 +20,7 @@ import java.util.Objects;
 @Table(name = "pair_confirmations",
         uniqueConstraints = @UniqueConstraint(
                 name = "uq_pair_confirmations",
-                columnNames = {"pair_id", "user_id"}))
+                columnNames = {"pair_id", "participant_id"}))
 @Getter
 @Setter
 @NoArgsConstructor
@@ -33,8 +33,8 @@ public class PairConfirmation {
     @Column(name = "pair_id", nullable = false)
     private Long pairId;
 
-    @Column(name = "user_id", nullable = false)
-    private Long userId;
+    @Column(name = "participant_id", nullable = false)
+    private Long participantId;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
@@ -43,10 +43,10 @@ public class PairConfirmation {
     @Column(name = "responded_at")
     private Instant respondedAt;
 
-    public static PairConfirmation pending(Long pairId, Long userId) {
+    public static PairConfirmation pending(Long pairId, Long participantId) {
         PairConfirmation confirmation = new PairConfirmation();
         confirmation.pairId = pairId;
-        confirmation.userId = userId;
+        confirmation.participantId = participantId;
         confirmation.status = ConfirmationStatus.PENDING;
         return confirmation;
     }
@@ -74,9 +74,7 @@ public class PairConfirmation {
         if (this == other) {
             return true;
         }
-        return other instanceof PairConfirmation confirmation
-                && id != null
-                && Objects.equals(id, confirmation.id);
+        return other instanceof PairConfirmation confirmation && id != null && Objects.equals(id, confirmation.id);
     }
 
     @Override

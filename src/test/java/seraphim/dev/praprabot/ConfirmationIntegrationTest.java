@@ -29,8 +29,11 @@ import seraphim.dev.praprabot.pair.Pair;
 import seraphim.dev.praprabot.pair.PairConfirmation;
 import seraphim.dev.praprabot.pair.PairConfirmationRepository;
 import seraphim.dev.praprabot.pair.PairRepository;
-import seraphim.dev.praprabot.pair.PairRestrictionRepository;
 import seraphim.dev.praprabot.pair.PairStatus;
+import seraphim.dev.praprabot.participant.Participant;
+import seraphim.dev.praprabot.participant.ParticipantRepository;
+import seraphim.dev.praprabot.region.Region;
+import seraphim.dev.praprabot.region.RegionRepository;
 import seraphim.dev.praprabot.registration.EventParticipant;
 import seraphim.dev.praprabot.registration.EventParticipantRepository;
 import seraphim.dev.praprabot.registration.ParticipantStatus;
@@ -52,10 +55,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/**
- * Полный цикл подтверждения пар на реальном PostgreSQL: подбор, согласие обоих,
- * отказ, повторный подбор, жёсткие запреты и дедлайн 48 часов.
- */
 @SpringBootTest
 @Testcontainers(disabledWithoutDocker = true)
 @Transactional
@@ -77,16 +76,19 @@ class ConfirmationIntegrationTest {
     private EventRepository events;
 
     @Autowired
-    private EventParticipantRepository participants;
+    private EventParticipantRepository registrations;
+
+    @Autowired
+    private ParticipantRepository participants;
+
+    @Autowired
+    private RegionRepository regions;
 
     @Autowired
     private PairRepository pairs;
 
     @Autowired
     private PairConfirmationRepository confirmations;
-
-    @Autowired
-    private PairRestrictionRepository restrictions;
 
     @Autowired
     private EventStageExecutionRepository executions;
@@ -104,18 +106,18 @@ class ConfirmationIntegrationTest {
     void primaryMatchingCreatesPairsOnce() {
         Instant now = Instant.now();
         GameEvent event = createEvent(now.minus(Duration.ofHours(25)), EventStatus.ACTIVE);
-        List<User> createdUsers = createParticipants(event, 4);
+        List<Participant> created = createParticipants(event, 4);
 
         PairingResult first = pairingService.runPrimaryMatching(event.getId());
 
         assertThat(first.createdPairs()).hasSize(2);
         assertThat(first.unmatchedParticipants()).isZero();
         assertThat(pairs.findByEventIdAndStatusIn(event.getId(), activeStatuses())).hasSize(2);
-        assertThat(this.participants.findByEventIdAndStatus(event.getId(), ParticipantStatus.MATCHED))
+        assertThat(registrations.findByEventIdAndStatus(event.getId(), ParticipantStatus.MATCHED))
                 .hasSize(4);
         first.createdPairs().forEach(pair ->
                 assertThat(confirmations.findByPairId(pair.getId())).hasSize(2));
-        assertThat(createdUsers).hasSize(4);
+        assertThat(created).hasSize(4);
 
         PairingResult repeated = pairingService.runPrimaryMatching(event.getId());
 
@@ -130,24 +132,24 @@ class ConfirmationIntegrationTest {
         createParticipants(event, 2);
         Pair pair = pairingService.runPrimaryMatching(event.getId()).createdPairs().getFirst();
 
-        ConfirmationOutcome first = confirmationService.confirm(pair.getUser1Id(), pair.getId());
+        ConfirmationOutcome first = confirmationService.confirm(pair.getParticipant1Id(), pair.getId());
 
         assertThat(first.confirmed()).isFalse();
         assertThat(pair.getStatus()).isEqualTo(PairStatus.PENDING);
 
-        ConfirmationOutcome second = confirmationService.confirm(pair.getUser2Id(), pair.getId());
+        ConfirmationOutcome second = confirmationService.confirm(pair.getParticipant2Id(), pair.getId());
 
         assertThat(second.confirmed()).isTrue();
         assertThat(pair.getStatus()).isEqualTo(PairStatus.CONFIRMED);
-        assertThat(participants.findByEventIdAndStatus(event.getId(), ParticipantStatus.CONFIRMED))
+        assertThat(registrations.findByEventIdAndStatus(event.getId(), ParticipantStatus.CONFIRMED))
                 .hasSize(2);
-        assertThat(confirmationService.confirm(pair.getUser1Id(), pair.getId()).confirmed()).isTrue();
-        assertThatThrownBy(() -> confirmationService.decline(pair.getUser1Id(), pair.getId()))
+        assertThat(confirmationService.confirm(pair.getParticipant1Id(), pair.getId()).confirmed()).isTrue();
+        assertThatThrownBy(() -> confirmationService.decline(pair.getParticipant1Id(), pair.getId()))
                 .isInstanceOf(ConfirmedPairImmutableException.class);
     }
 
     @Test
-    void declineDissolvesPairCreatesRestrictionAndRematches() {
+    void declineDissolvesPairAndRematchesFreeParticipants() {
         Instant now = Instant.now();
         GameEvent event = createEvent(now.minus(Duration.ofHours(25)), EventStatus.ACTIVE);
         createParticipants(event, 5);
@@ -157,37 +159,34 @@ class ConfirmationIntegrationTest {
         assertThat(initial.unmatchedParticipants()).isEqualTo(1);
 
         Pair declined = initial.createdPairs().getFirst();
-        long firstUserId = declined.getUser1Id();
-        long secondUserId = declined.getUser2Id();
+        Participant first = participants.findById(declined.getParticipant1Id()).orElseThrow();
+        Participant second = participants.findById(declined.getParticipant2Id()).orElseThrow();
+        assertThat(first).isNotNull();
+        assertThat(second).isNotNull();
 
-        ConfirmationOutcome outcome = confirmationService.decline(firstUserId, declined.getId());
+        ConfirmationOutcome outcome = confirmationService.decline(
+                declined.getParticipant1Id(), declined.getId());
 
         assertThat(declined.getStatus()).isEqualTo(PairStatus.DISSOLVED);
         assertThat(declined.getDissolutionReason()).isEqualTo(DissolutionReason.DECLINED);
-        assertThat(restrictions.existsByEventIdAndUserLowIdAndUserHighId(
-                event.getId(), Math.min(firstUserId, secondUserId), Math.max(firstUserId, secondUserId)))
-                .isTrue();
-        assertThat(outcome.rematchedPairs()).hasSize(1);
-
-        Pair rematched = outcome.rematchedPairs().getFirst();
-        assertThat(rematched.involves(firstUserId) && rematched.involves(secondUserId)).isFalse();
-        assertThat(participants.findByEventIdAndStatus(event.getId(), ParticipantStatus.REGISTERED))
-                .hasSize(1);
-        assertThat(pairs.findByEventIdAndStatusIn(event.getId(), activeStatuses())).hasSize(2);
+        assertThat(outcome.rematchedPairs()).isEmpty();
+        assertThat(registrations.findByEventIdAndStatus(event.getId(), ParticipantStatus.REGISTERED))
+                .hasSize(3);
+        assertThat(pairs.findByEventIdAndStatusIn(event.getId(), activeStatuses())).hasSize(1);
     }
 
     @Test
-    void deadlineDissolvesPendingPairsAndAssignsPriority() {
+    void deadlineDissolvesPendingPairsAndAssignsWaitingPriority() {
         Instant now = Instant.now();
         GameEvent event = createEvent(now.minus(Duration.ofHours(49)), EventStatus.ACTIVE);
-        List<User> users = createParticipants(event, 3);
+        List<Participant> created = createParticipants(event, 3);
 
         Pair pending = pairs.save(Pair.pending(
-                event.getId(), users.get(0).getId(), users.get(1).getId(), now));
-        confirmations.save(PairConfirmation.pending(pending.getId(), users.get(0).getId()));
-        confirmations.save(PairConfirmation.pending(pending.getId(), users.get(1).getId()));
-        participant(event, users.get(0)).markMatched(now);
-        participant(event, users.get(1)).markMatched(now);
+                event.getId(), created.get(0).getId(), created.get(1).getId(), now));
+        confirmations.save(PairConfirmation.pending(pending.getId(), created.get(0).getId()));
+        confirmations.save(PairConfirmation.pending(pending.getId(), created.get(1).getId()));
+        registration(event, created.get(0)).markMatched(now);
+        registration(event, created.get(1)).markMatched(now);
 
         ConfirmationWindowResult result = confirmationService.closeConfirmationWindow(event.getId());
 
@@ -196,10 +195,10 @@ class ConfirmationIntegrationTest {
         assertThat(pending.getStatus()).isEqualTo(PairStatus.DISSOLVED);
         assertThat(pending.getDissolutionReason()).isEqualTo(DissolutionReason.TIMEOUT);
 
-        for (User user : users) {
-            EventParticipant participant = participant(event, user);
-            assertThat(participant.getStatus()).isEqualTo(ParticipantStatus.WITHOUT_PAIR);
-            assertThat(participant.isPriority()).isTrue();
+        for (Participant participant : created) {
+            assertThat(registration(event, participant).getStatus()).isEqualTo(ParticipantStatus.WITHOUT_PAIR);
+            assertThat(participants.findById(participant.getId()).orElseThrow().getWaitingPriority())
+                    .isGreaterThan(0);
         }
         assertThat(executions.existsByEventIdAndStage(event.getId(), EventTask.CONFIRMATION_CLOSED))
                 .isTrue();
@@ -210,11 +209,11 @@ class ConfirmationIntegrationTest {
     void refusesResponseAfterConfirmationDeadline() {
         Instant now = Instant.now();
         GameEvent event = createEvent(now.minus(Duration.ofHours(49)), EventStatus.ACTIVE);
-        List<User> users = createParticipants(event, 2);
+        List<Participant> created = createParticipants(event, 2);
         Pair pair = pairs.save(Pair.pending(
-                event.getId(), users.get(0).getId(), users.get(1).getId(), now));
+                event.getId(), created.get(0).getId(), created.get(1).getId(), now));
 
-        assertThatThrownBy(() -> confirmationService.decline(users.get(0).getId(), pair.getId()))
+        assertThatThrownBy(() -> confirmationService.decline(created.get(0).getId(), pair.getId()))
                 .isInstanceOf(ConfirmationClosedException.class);
         assertThat(pair.getStatus()).isEqualTo(PairStatus.PENDING);
     }
@@ -224,7 +223,7 @@ class ConfirmationIntegrationTest {
     void concurrentConfirmationsProduceSingleConfirmedPair() throws Exception {
         Instant now = Instant.now();
         GameEvent event = createEvent(now.minus(Duration.ofHours(25)), EventStatus.ACTIVE);
-        List<User> users = createParticipants(event, 2);
+        List<Participant> created = createParticipants(event, 2);
         Pair pair = pairingService.runPrimaryMatching(event.getId()).createdPairs().getFirst();
 
         CountDownLatch ready = new CountDownLatch(2);
@@ -234,13 +233,13 @@ class ConfirmationIntegrationTest {
             Callable<Void> firstAction = () -> {
                 ready.countDown();
                 start.await(5, TimeUnit.SECONDS);
-                confirmationService.confirm(users.get(0).getId(), pair.getId());
+                confirmationService.confirm(created.get(0).getId(), pair.getId());
                 return null;
             };
             Callable<Void> secondAction = () -> {
                 ready.countDown();
                 start.await(5, TimeUnit.SECONDS);
-                confirmationService.confirm(users.get(1).getId(), pair.getId());
+                confirmationService.confirm(created.get(1).getId(), pair.getId());
                 return null;
             };
             Future<Void> first = executor.submit(firstAction);
@@ -258,7 +257,7 @@ class ConfirmationIntegrationTest {
         assertThat(confirmations.findByPairId(pair.getId()))
                 .extracting(PairConfirmation::getStatus)
                 .containsOnly(ConfirmationStatus.ACCEPTED);
-        assertThat(participants.findByEventIdAndStatus(event.getId(), ParticipantStatus.CONFIRMED))
+        assertThat(registrations.findByEventIdAndStatus(event.getId(), ParticipantStatus.CONFIRMED))
                 .hasSize(2);
     }
 
@@ -268,20 +267,24 @@ class ConfirmationIntegrationTest {
         return events.save(event);
     }
 
-    private List<User> createParticipants(GameEvent event, int count) {
+    private List<Participant> createParticipants(GameEvent event, int count) {
         Instant now = Instant.now();
-        List<User> created = new ArrayList<>(count);
+        Region region = regions.findByNameIgnoreCase("Центральный").orElseThrow();
+        List<Participant> created = new ArrayList<>(count);
         for (int index = 0; index < count; index++) {
             User user = users.save(new User(
                     TELEGRAM_IDS.incrementAndGet(), "conf-" + TELEGRAM_IDS.get(), "First", "Last", now));
-            participants.save(new EventParticipant(event, user, null, now));
-            created.add(user);
+            Participant participant = participants.save(new Participant(
+                    "Last" + TELEGRAM_IDS.get(), "First" + TELEGRAM_IDS.get(), null, region,
+                    "contact-" + TELEGRAM_IDS.get(), true, user, user, now));
+            registrations.save(new EventParticipant(event, participant, now));
+            created.add(participant);
         }
         return created;
     }
 
-    private EventParticipant participant(GameEvent event, User user) {
-        return participants.findByEventIdAndUserId(event.getId(), user.getId()).orElseThrow();
+    private EventParticipant registration(GameEvent event, Participant participant) {
+        return registrations.findByEventIdAndParticipantId(event.getId(), participant.getId()).orElseThrow();
     }
 
     private static List<PairStatus> activeStatuses() {

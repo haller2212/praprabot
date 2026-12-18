@@ -25,7 +25,7 @@ import seraphim.dev.praprabot.pair.PairStatus;
 import seraphim.dev.praprabot.registration.EventParticipant;
 import seraphim.dev.praprabot.registration.EventParticipantRepository;
 import seraphim.dev.praprabot.registration.ParticipantStatus;
-import seraphim.dev.praprabot.user.User;
+import seraphim.dev.praprabot.participant.Participant;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -93,7 +93,7 @@ class PairingServiceTest {
     void runsEarlyWhenAllParticipantsSubmittedPreferences() {
         properties.setEarlyMatchingEnabled(true);
         GameEvent event = event(10L, NOW.minus(Duration.ofHours(1)));
-        EventParticipant participant = new EventParticipant(event, user(1L), null, NOW.minus(Duration.ofHours(2)));
+        EventParticipant participant = new EventParticipant(event, participant(1L), NOW.minus(Duration.ofHours(2)));
         participant.markPreferencesSubmitted(NOW.minus(Duration.ofHours(1)));
 
         when(events.findByIdForUpdate(10L)).thenReturn(Optional.of(event));
@@ -149,15 +149,15 @@ class PairingServiceTest {
     @Test
     void persistsPairsAndConfirmations() {
         GameEvent event = event(10L, NOW.minus(Duration.ofHours(25)));
-        EventParticipant first = new EventParticipant(event, user(1L), null, NOW.minus(Duration.ofHours(25)));
-        EventParticipant second = new EventParticipant(event, user(2L), null, NOW.minus(Duration.ofHours(25)));
+        EventParticipant first = new EventParticipant(event, participant(1L), NOW.minus(Duration.ofHours(25)));
+        EventParticipant second = new EventParticipant(event, participant(2L), NOW.minus(Duration.ofHours(25)));
 
         when(events.findByIdForUpdate(10L)).thenReturn(Optional.of(event));
         when(executions.existsByEventIdAndStage(10L, EventTask.PREFERENCES_CLOSED)).thenReturn(false);
         when(pairs.findByEventIdAndStatusIn(eq(10L), anyList())).thenReturn(List.of());
         when(matchingService.computeForEvent(event)).thenReturn(new MatchingResult(
                 List.of(new MatchingEdge(1L, 2L)), List.of(), new MatchingScore(1, 0, 0, 0)));
-        when(participants.findWithUserByEventIdAndStatusIn(10L, List.of(ParticipantStatus.REGISTERED)))
+        when(participants.findWithParticipantByEventIdAndStatusIn(10L, List.of(ParticipantStatus.REGISTERED)))
                 .thenReturn(List.of(first, second));
         when(pairs.save(any(Pair.class))).thenAnswer(invocation -> {
             Pair pair = invocation.getArgument(0);
@@ -185,9 +185,9 @@ class PairingServiceTest {
         return event;
     }
 
-    private static User user(long id) {
-        User user = new User(1_000L + id, "user" + id, "First", "Last", NOW);
-        ReflectionTestUtils.setField(user, "id", id);
-        return user;
+    private static Participant participant(long id) {
+        Participant participant = new Participant("Last", "First", null, null, "contact", false, null, null, NOW);
+        ReflectionTestUtils.setField(participant, "id", id);
+        return participant;
     }
 }

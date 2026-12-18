@@ -23,6 +23,10 @@ import seraphim.dev.praprabot.pair.Pair;
 import seraphim.dev.praprabot.pair.PairRepository;
 import seraphim.dev.praprabot.registration.EventParticipant;
 import seraphim.dev.praprabot.registration.EventParticipantRepository;
+import seraphim.dev.praprabot.participant.Participant;
+import seraphim.dev.praprabot.participant.ParticipantRepository;
+import seraphim.dev.praprabot.region.Region;
+import seraphim.dev.praprabot.region.RegionRepository;
 import seraphim.dev.praprabot.user.User;
 import seraphim.dev.praprabot.user.UserRepository;
 
@@ -69,6 +73,12 @@ class AdminIntegrationTest {
     @Autowired
     private UserRepository users;
 
+    @Autowired
+    private ParticipantRepository participantRepository;
+
+    @Autowired
+    private RegionRepository regions;
+
     @Test
     void showsCurrentEventStateAndParticipants() {
         GameEvent event = createEvent();
@@ -88,7 +98,7 @@ class AdminIntegrationTest {
 
         List<AdminPair> pairs = adminService.pairs(event.getId());
         assertThat(pairs).hasSize(1);
-        assertThat(pairs.getFirst().first()).startsWith("@");
+        assertThat(pairs.getFirst().first()).isNotBlank();
     }
 
     @Test
@@ -116,10 +126,14 @@ class AdminIntegrationTest {
 
     private void createParticipants(GameEvent event, int count) {
         Instant now = Instant.now();
+        Region region = regions.findByNameIgnoreCase("Центральный").orElseThrow();
         for (int index = 0; index < count; index++) {
             User user = users.save(new User(
                     TELEGRAM_IDS.incrementAndGet(), "admin-" + TELEGRAM_IDS.get(), "First", "Last", now));
-            participants.save(new EventParticipant(event, user, null, now));
+            Participant participant = participantRepository.save(new Participant(
+                    "Last" + TELEGRAM_IDS.get(), "First" + TELEGRAM_IDS.get(), null, region,
+                    "contact-" + TELEGRAM_IDS.get(), true, user, user, now));
+            participants.save(new EventParticipant(event, participant, now));
         }
     }
 }

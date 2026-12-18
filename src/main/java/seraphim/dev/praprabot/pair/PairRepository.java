@@ -21,17 +21,15 @@ public interface PairRepository extends JpaRepository<Pair, Long> {
     @Query("""
             select p from Pair p
             where p.eventId = :eventId and p.status in :statuses
-              and (p.user1Id = :userId or p.user2Id = :userId)
+              and (p.participant1Id = :participantId or p.participant2Id = :participantId)
             """)
-    Optional<Pair> findActiveForUser(
+    Optional<Pair> findActiveForParticipant(
             @Param("eventId") Long eventId,
-            @Param("userId") Long userId,
+            @Param("participantId") Long participantId,
             @Param("statuses") Collection<PairStatus> statuses);
 
-    /**
-     * Блокировка строки пары для конкурентных подтверждений/отказов.
-     */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Pair p where p.id = :pairId")
     Optional<Pair> findByIdForUpdate(@Param("pairId") Long pairId);
+
 }

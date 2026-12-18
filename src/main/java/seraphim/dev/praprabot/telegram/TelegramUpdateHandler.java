@@ -8,6 +8,7 @@ import seraphim.dev.praprabot.admin.AdminCommandHandler;
 import seraphim.dev.praprabot.common.config.GameProperties;
 import seraphim.dev.praprabot.common.exception.DomainException;
 import seraphim.dev.praprabot.common.exception.NotRegisteredException;
+import seraphim.dev.praprabot.common.exception.ParticipantAccessDeniedException;
 import seraphim.dev.praprabot.common.exception.PreferencesClosedException;
 import seraphim.dev.praprabot.common.exception.RegistrationClosedException;
 import seraphim.dev.praprabot.common.time.EventStage;
@@ -18,6 +19,9 @@ import seraphim.dev.praprabot.confirmation.PairViewService;
 import seraphim.dev.praprabot.event.EventService;
 import seraphim.dev.praprabot.event.GameEvent;
 import seraphim.dev.praprabot.notification.MessageService;
+import seraphim.dev.praprabot.participant.Participant;
+import seraphim.dev.praprabot.participant.ParticipantService;
+import seraphim.dev.praprabot.participant.ParticipantWizard;
 import seraphim.dev.praprabot.preference.PreferenceService;
 import seraphim.dev.praprabot.preference.PreferenceSummary;
 import seraphim.dev.praprabot.registration.EventParticipant;
@@ -42,8 +46,8 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /**
- * Маршрутизация Telegram updates: команды, callback-кнопки и пользовательские
- * ответы. Бизнес-решения принимаются сервисами, здесь — только интерфейс.
+ * Маршрутизация Telegram updates. Пользовательская единица работы — реальный
+ * участник, которым управляет Telegram-аккаунт (сам участник или представитель).
  */
 @Component
 @ConditionalOnProperty(name = "app.telegram.enabled", havingValue = "true")
@@ -54,6 +58,8 @@ public class TelegramUpdateHandler {
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
 
     private final UserService users;
+    private final ParticipantService participantService;
+    private final ParticipantWizard wizard;
     private final RegistrationService registration;
     private final PreferenceService preferences;
     private final ConfirmationService confirmations;
@@ -96,18 +102,31 @@ public class TelegramUpdateHandler {
         long chatId = message.chat().id();
         String text = message.text() == null ? "" : message.text().trim();
 
-        if (adminCommands.handleCommand(user, chatId, text)) {
+        if (text.startsWith("/")) {
+            wizard.cancel(user);
+            if (adminCommands.handleCommand(user, chatId, text)) {
+                return;
+            }
+            if (text.startsWith("/start")) {
+                sendMainMenu(user, chatId, messages.get("bot.start"));
+            } else if (text.startsWith("/help")) {
+                sendMainMenu(user, chatId, messages.get("bot.help"));
+            } else if (text.startsWith("/menu")) {
+                sendMainMenu(user, chatId, messages.get("bot.menu"));
+            } else {
+                sendMainMenu(user, chatId, messages.get("bot.unknown"));
+            }
             return;
         }
-        if (text.startsWith("/start")) {
-            sendMainMenu(user, chatId, messages.get("bot.start"));
-        } else if (text.startsWith("/help")) {
-            sendTextWithMenu(user, chatId, messages.get("bot.help"));
-        } else if (text.startsWith("/menu")) {
-            sendMainMenu(user, chatId, messages.get("bot.menu"));
-        } else {
-            sendMainMenu(user, chatId, messages.get("bot.unknown"));
+
+        if (wizard.isActive(user)) {
+            Optional<Long> completed = wizard.handleText(user, chatId, text);
+            if (completed.isPresent()) {
+                afterWizard(user, chatId, completed.get());
+            }
+            return;
         }
+        sendMainMenu(user, chatId, messages.get("bot.unknown"));
     }
 
     private void onCallback(TelegramCallbackQuery callback) {
@@ -126,7 +145,20 @@ public class TelegramUpdateHandler {
             answerCallback(callback.id(), null);
             return;
         }
+
         try {
+            if (data.startsWith("wizard_")) {
+                if (data.equals("wizard_cancel")) {
+                    wizard.cancel(user);
+                    answerCallback(callback.id(), null);
+                    sendMainMenu(user, chatId, messages.get("bot.menu"));
+                    return;
+                }
+                Optional<Long> completed = wizard.handleCallback(user, chatId, data);
+                answerCallback(callback.id(), null);
+                completed.ifPresent(participantId -> afterWizard(user, chatId, participantId));
+                return;
+            }
             routeCallback(user, chatId, messageId, data);
             answerCallback(callback.id(), null);
         } catch (DomainException e) {
@@ -139,152 +171,320 @@ public class TelegramUpdateHandler {
     }
 
     private void routeCallback(User user, long chatId, Long messageId, String data) {
-        if (data.equals("register")) {
-            onRegisterDetails(user, chatId);
-        } else if (data.equals("register_confirm")) {
-            onRegisterConfirm(user, chatId);
-        } else if (data.equals("register_cancel")) {
+        if (data.equals("participant_add")) {
+            wizard.startAdd(user, chatId);
+            return;
+        }
+        if (data.equals("participants_list")) {
+            showParticipantsList(user, chatId, messageId);
+            return;
+        }
+        if (data.equals("menu")) {
             sendMainMenu(user, chatId, messages.get("bot.menu"));
-        } else if (data.equals("cancel")) {
-            onCancelRegistration(user, chatId);
-        } else if (data.equals("prefs")) {
-            onPreferences(user, chatId, messageId);
-        } else if (data.startsWith("prefs_pos:")) {
-            onTogglePreference(user, chatId, messageId, parseId(data), true);
-        } else if (data.startsWith("prefs_neg:")) {
-            onTogglePreference(user, chatId, messageId, parseId(data), false);
-        } else if (data.equals("my_pair")) {
-            onMyPair(user, chatId, messageId);
-        } else if (data.equals("participants")) {
-            onParticipants(user, chatId);
+            return;
+        }
+        if (data.startsWith("p_")) {
+            routeParticipantCallback(user, chatId, messageId, data);
+            return;
+        }
+        routeLegacyCallback(user, chatId, messageId, data);
+    }
+
+    private void routeParticipantCallback(User user, long chatId, Long messageId, String data) {
+        String[] parts = data.split(":");
+        if (data.startsWith("p_menu:")) {
+            showParticipantMenu(user, chatId, messageId, parseId(parts, 1));
+        } else if (data.startsWith("p_register:")) {
+            onParticipantRegisterDetails(user, chatId, parseId(parts, 1));
+        } else if (data.startsWith("p_register_confirm:")) {
+            onParticipantRegisterConfirm(user, chatId, parseId(parts, 1));
+        } else if (data.startsWith("p_cancel:")) {
+            onParticipantCancel(user, chatId, parseId(parts, 1));
+        } else if (data.startsWith("p_prefs:")) {
+            onPreferences(user, chatId, messageId, parseId(parts, 1));
+        } else if (data.startsWith("p_prefs_pos:")) {
+            onTogglePreference(user, chatId, messageId, parseId(parts, 1), parseId(parts, 2), true);
+        } else if (data.startsWith("p_prefs_neg:")) {
+            onTogglePreference(user, chatId, messageId, parseId(parts, 1), parseId(parts, 2), false);
+        } else if (data.startsWith("p_my_pair:")) {
+            onMyPair(user, chatId, messageId, parseId(parts, 1));
+        } else if (data.startsWith("p_participants:")) {
+            onParticipants(user, chatId, parseId(parts, 1));
         } else if (data.startsWith("confirm:")) {
-            onConfirm(user, chatId, parseId(data));
+            onConfirm(user, chatId, parseId(parts, 1), parseId(parts, 2));
         } else if (data.startsWith("decline:")) {
-            onDecline(user, chatId, parseId(data));
-        } else if (data.equals("menu")) {
-            sendMainMenu(user, chatId, messages.get("bot.menu"));
+            onDecline(user, chatId, parseId(parts, 1), parseId(parts, 2));
         } else {
             sendMainMenu(user, chatId, messages.get("bot.unknown"));
         }
     }
 
     /**
-     * Показывает данные события перед записью. Регистрация происходит только
-     * после нажатия «Подтвердить запись».
+     * Совместимость со старыми кнопками: действия применяются к единственному
+     * участнику, если он у аккаунта один.
      */
-    private void onRegisterDetails(User user, long chatId) {
+    private void routeLegacyCallback(User user, long chatId, Long messageId, String data) {
+        List<Participant> owned = participantService.listOwned(user);
+        if (data.equals("register")) {
+            if (owned.isEmpty()) {
+                wizard.startAdd(user, chatId);
+            } else if (owned.size() == 1) {
+                onParticipantRegisterDetails(user, chatId, owned.getFirst().getId());
+            } else {
+                showParticipantsList(user, chatId, messageId);
+            }
+            return;
+        }
+        if (owned.size() != 1) {
+            if (data.equals("register_confirm") || data.equals("register_cancel")) {
+                sendMainMenu(user, chatId, messages.get("bot.menu"));
+            } else {
+                showParticipantsList(user, chatId, messageId);
+            }
+            return;
+        }
+        long participantId = owned.getFirst().getId();
+        if (data.equals("register_confirm")) {
+            onParticipantRegisterConfirm(user, chatId, participantId);
+        } else if (data.equals("register_cancel") || data.equals("menu")) {
+            sendMainMenu(user, chatId, messages.get("bot.menu"));
+        } else if (data.equals("cancel")) {
+            onParticipantCancel(user, chatId, participantId);
+        } else if (data.equals("prefs")) {
+            onPreferences(user, chatId, messageId, participantId);
+        } else if (data.startsWith("prefs_pos:")) {
+            onTogglePreference(user, chatId, messageId, participantId, parseId(data), true);
+        } else if (data.startsWith("prefs_neg:")) {
+            onTogglePreference(user, chatId, messageId, participantId, parseId(data), false);
+        } else if (data.equals("my_pair")) {
+            onMyPair(user, chatId, messageId, participantId);
+        } else if (data.equals("participants")) {
+            onParticipants(user, chatId, participantId);
+        } else {
+            sendMainMenu(user, chatId, messages.get("bot.unknown"));
+        }
+    }
+
+    private void afterWizard(User user, long chatId, long participantId) {
+        Participant participant = requireOwned(user, participantId);
+        if (events.findRegistrationOpenEvent().isPresent()) {
+            onParticipantRegisterDetails(user, chatId, participant.getId());
+        } else {
+            showParticipantMenu(user, chatId, null, participant.getId());
+        }
+    }
+
+    private void sendMainMenu(User user, long chatId, String text) {
+        List<Participant> owned = participantService.listOwned(user);
+        InlineKeyboardMarkup keyboard;
+        if (owned.isEmpty()) {
+            keyboard = keyboard(button("button.register", "participant_add"));
+        } else {
+            keyboard = InlineKeyboardMarkup.of(List.of(
+                    row(button("button.my_participants", "participants_list")),
+                    row(button("button.add_participant", "participant_add"))));
+        }
+        send(chatId, text, keyboard);
+    }
+
+    private void showParticipantsList(User user, long chatId, Long messageId) {
+        List<Participant> owned = participantService.listOwned(user);
+        if (owned.isEmpty()) {
+            sendMainMenu(user, chatId, messages.get("bot.menu"));
+            return;
+        }
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+        for (Participant participant : owned) {
+            rows.add(row(button(participant.shortName(), "p_menu:" + participant.getId())));
+        }
+        rows.add(row(button("button.add_participant", "participant_add")));
+        rows.add(row(button("button.back", "menu")));
+        reply(chatId, messageId, messages.get("bot.participants_list_header"),
+                InlineKeyboardMarkup.of(rows));
+    }
+
+    private void showParticipantMenu(User user, long chatId, Long messageId, long participantId) {
+        Participant participant = requireOwned(user, participantId);
+        String text = messages.get("bot.participant_menu",
+                participant.fullName(), participant.getRegion().getName());
+        reply(chatId, messageId, text, participantKeyboard(participant));
+    }
+
+    private InlineKeyboardMarkup participantKeyboard(Participant participant) {
+        Instant now = clock.instant();
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+
+        Optional<GameEvent> registrationEvent = events.findRegistrationOpenEvent();
+        if (registrationEvent.isPresent()) {
+            boolean registered = registration.findParticipant(registrationEvent.get(), participant)
+                    .map(registration -> registration.getStatus() != ParticipantStatus.CANCELLED)
+                    .orElse(false);
+            rows.add(row(registered
+                    ? button("button.cancel", "p_cancel:" + participant.getId())
+                    : button("button.register", "p_register:" + participant.getId())));
+        }
+
+        Optional<GameEvent> currentEvent = events.findCurrentEvent();
+        if (currentEvent.isPresent()) {
+            GameEvent event = currentEvent.get();
+            Optional<EventParticipant> current = registration.findParticipant(event, participant);
+            if (current.isPresent()) {
+                ParticipantStatus status = current.get().getStatus();
+                boolean active = status == ParticipantStatus.REGISTERED
+                        || status == ParticipantStatus.MATCHED
+                        || status == ParticipantStatus.CONFIRMED;
+                if (active) {
+                    if (event.stageAt(now) == EventStage.PREFERENCES
+                            && status == ParticipantStatus.REGISTERED) {
+                        rows.add(row(button("button.preferences", "p_prefs:" + participant.getId())));
+                    }
+                    if (pairViews.currentPair(event.getId(), participant.getId()).isPresent()) {
+                        rows.add(row(button("button.my_pair", "p_my_pair:" + participant.getId())));
+                    }
+                    rows.add(row(button("button.participants", "p_participants:" + participant.getId())));
+                }
+            }
+        }
+
+        rows.add(row(button("button.to_participants", "participants_list")));
+        return InlineKeyboardMarkup.of(rows);
+    }
+
+    private void onParticipantRegisterDetails(User user, long chatId, long participantId) {
+        Participant participant = requireOwned(user, participantId);
         GameEvent event = events.findRegistrationOpenEvent()
                 .orElseThrow(RegistrationClosedException::new);
-        EventParticipant existing = registration.findParticipant(event, user).orElse(null);
-        if (existing != null && existing.getStatus() == ParticipantStatus.REGISTERED) {
+        boolean registered = registration.findParticipant(event, participant)
+                .map(registration -> registration.getStatus() != ParticipantStatus.CANCELLED)
+                .orElse(false);
+        if (registered) {
             send(chatId, messages.get("bot.already_registered", format(event.getStartAt())),
-                    mainKeyboard(user));
+                    participantKeyboard(participant));
             return;
         }
         String text = messages.get("bot.register_details",
                 format(event.getStartAt()), format(event.getEndAt()));
-        send(chatId, text, registerConfirmKeyboard());
+        InlineKeyboardMarkup keyboard = InlineKeyboardMarkup.of(List.of(
+                row(button("button.register_confirm", "p_register_confirm:" + participantId),
+                        button("button.register_cancel", "p_menu:" + participantId))));
+        send(chatId, text, keyboard);
     }
 
-    private void onRegisterConfirm(User user, long chatId) {
-        RegistrationResult result = registration.register(user);
+    private void onParticipantRegisterConfirm(User user, long chatId, long participantId) {
+        Participant participant = requireOwned(user, participantId);
+        RegistrationResult result = registration.register(participant);
         String text = messages.get(result.changed() ? "bot.registered" : "bot.already_registered",
                 format(result.event().getStartAt()));
-        sendTextWithMenu(user, chatId, text);
+        sendTextWithParticipantMenu(chatId, text, participant);
     }
 
-    private void onCancelRegistration(User user, long chatId) {
-        RegistrationResult result = registration.cancel(user);
-        sendTextWithMenu(user, chatId,
-                messages.get(result.changed() ? "bot.cancelled" : "bot.not_registered"));
+    private void onParticipantCancel(User user, long chatId, long participantId) {
+        Participant participant = requireOwned(user, participantId);
+        RegistrationResult result = registration.cancel(participant);
+        String text = messages.get(result.changed() ? "bot.cancelled" : "bot.not_registered");
+        sendTextWithParticipantMenu(chatId, text, participant);
     }
 
-    private void onPreferences(User user, long chatId, Long messageId) {
+    private void onPreferences(User user, long chatId, Long messageId, long participantId) {
+        Participant participant = requireOwned(user, participantId);
         GameEvent event = events.requireCurrentEvent();
-        EventParticipant participant = registration.findParticipant(event, user)
+        EventParticipant registrationEntry = registration.findParticipant(event, participant)
                 .orElseThrow(NotRegisteredException::new);
-        if (!participant.isRegistered()) {
+        if (!registrationEntry.isRegistered()) {
             throw new PreferencesClosedException();
         }
 
-        PreferenceSummary summary = preferences.getPreferences(event, user);
-        List<ParticipantView> candidates = preferences.listCandidates(event, user);
+        PreferenceSummary summary = preferences.getPreferences(event, participant);
+        List<ParticipantView> candidates = preferences.listCandidates(event, participant);
         String text = buildPreferencesText(summary, candidates);
-        InlineKeyboardMarkup keyboard = buildPreferencesKeyboard(summary, candidates);
+        InlineKeyboardMarkup keyboard = buildPreferencesKeyboard(summary, candidates, participantId);
         reply(chatId, messageId, text, keyboard);
     }
 
-    private void onTogglePreference(User user, long chatId, Long messageId, long targetUserId, boolean positive) {
+    private void onTogglePreference(User user, long chatId, Long messageId,
+                                    long participantId, long targetParticipantId, boolean positive) {
+        Participant participant = requireOwned(user, participantId);
         GameEvent event = events.requireCurrentEvent();
-        PreferenceSummary current = preferences.getPreferences(event, user);
+        PreferenceSummary current = preferences.getPreferences(event, participant);
 
         Set<Long> positiveTargets = new HashSet<>(current.positiveTargets());
         Set<Long> negativeTargets = new HashSet<>(current.negativeTargets());
         if (positive) {
-            if (!positiveTargets.remove(targetUserId)) {
-                negativeTargets.remove(targetUserId);
-                positiveTargets.add(targetUserId);
+            if (!positiveTargets.remove(targetParticipantId)) {
+                negativeTargets.remove(targetParticipantId);
+                positiveTargets.add(targetParticipantId);
             }
-        } else if (!negativeTargets.remove(targetUserId)) {
-            positiveTargets.remove(targetUserId);
-            negativeTargets.add(targetUserId);
+        } else if (!negativeTargets.remove(targetParticipantId)) {
+            positiveTargets.remove(targetParticipantId);
+            negativeTargets.add(targetParticipantId);
         }
 
-        preferences.replacePreferences(user, positiveTargets, negativeTargets);
-        onPreferences(user, chatId, messageId);
+        preferences.replacePreferences(participant, positiveTargets, negativeTargets);
+        onPreferences(user, chatId, messageId, participantId);
     }
 
-    private void onMyPair(User user, long chatId, Long messageId) {
+    private void onMyPair(User user, long chatId, Long messageId, long participantId) {
+        Participant participant = requireOwned(user, participantId);
         GameEvent event = events.requireCurrentEvent();
-        Optional<PairView> pair = pairViews.currentPair(event.getId(), user.getId());
+        Optional<PairView> pair = pairViews.currentPair(event.getId(), participantId);
         if (pair.isEmpty()) {
-            sendTextWithMenu(user, chatId, messages.get("bot.pair_none"));
+            sendTextWithParticipantMenu(chatId, messages.get("bot.pair_none"), participant);
             return;
         }
         PairView view = pair.get();
         if (view.confirmed()) {
-            sendTextWithMenu(user, chatId, messages.get("bot.pair_confirmed", view.partnerName()));
+            sendTextWithParticipantMenu(chatId,
+                    messages.get("bot.pair_confirmed", view.partnerName()), participant);
         } else if (view.myStatus() == seraphim.dev.praprabot.pair.ConfirmationStatus.ACCEPTED) {
-            sendTextWithMenu(user, chatId, messages.get("bot.pair_waiting"));
+            sendTextWithParticipantMenu(chatId, messages.get("bot.pair_waiting"), participant);
         } else {
-            reply(chatId, messageId, messages.get("bot.pair_pending", view.partnerName()),
-                    confirmationKeyboard(view.pair().getId()));
+            InlineKeyboardMarkup keyboard = InlineKeyboardMarkup.of(List.of(
+                    row(button("button.confirm", "confirm:" + view.pair().getId() + ":" + participantId),
+                            button("button.decline", "decline:" + view.pair().getId() + ":" + participantId)),
+                    row(button("button.to_participants", "participants_list"))));
+            reply(chatId, messageId, messages.get("bot.pair_pending", view.partnerName()), keyboard);
         }
     }
 
-    private void onConfirm(User user, long chatId, long pairId) {
-        ConfirmationOutcome outcome = confirmations.confirm(user.getId(), pairId);
+    private void onConfirm(User user, long chatId, long pairId, long participantId) {
+        Participant participant = requireOwned(user, participantId);
+        ConfirmationOutcome outcome = confirmations.confirm(participantId, pairId);
         if (outcome.confirmed()) {
-            String partner = pairViews.currentPair(outcome.event().getId(), user.getId())
+            String partner = pairViews.currentPair(outcome.event().getId(), participantId)
                     .map(PairView::partnerName)
                     .orElse("партнёр");
-            sendTextWithMenu(user, chatId, messages.get("bot.pair_confirmed", partner));
+            sendTextWithParticipantMenu(chatId,
+                    messages.get("bot.pair_confirmed", partner), participant);
         } else {
-            sendTextWithMenu(user, chatId, messages.get("bot.pair_waiting"));
+            sendTextWithParticipantMenu(chatId, messages.get("bot.pair_waiting"), participant);
         }
     }
 
-    private void onDecline(User user, long chatId, long pairId) {
-        confirmations.decline(user.getId(), pairId);
-        sendTextWithMenu(user, chatId, messages.get("bot.pair_declined"));
+    private void onDecline(User user, long chatId, long pairId, long participantId) {
+        Participant participant = requireOwned(user, participantId);
+        confirmations.decline(participantId, pairId);
+        sendTextWithParticipantMenu(chatId, messages.get("bot.pair_declined"), participant);
     }
 
-    private void onParticipants(User user, long chatId) {
+    private void onParticipants(User user, long chatId, long participantId) {
+        Participant participant = requireOwned(user, participantId);
         GameEvent event = events.requireCurrentEvent();
-        List<ParticipantView> participants = registration.listParticipants(event);
-        if (participants.isEmpty()) {
-            sendTextWithMenu(user, chatId, messages.get("bot.participants_empty"));
-            return;
+        List<ParticipantView> list = registration.listParticipants(event);
+        String text;
+        if (list.isEmpty()) {
+            text = messages.get("bot.participants_empty");
+        } else {
+            String lines = IntStream.range(0, list.size())
+                    .mapToObj(index -> messages.get("bot.list_item", index + 1, list.get(index).displayName()))
+                    .collect(Collectors.joining("\n"));
+            text = messages.get("bot.participants_header") + "\n\n" + lines;
         }
-        String list = IntStream.range(0, participants.size())
-                .mapToObj(index -> messages.get("bot.list_item", index + 1, participants.get(index).displayName()))
-                .collect(Collectors.joining("\n"));
-        sendTextWithMenu(user, chatId, messages.get("bot.participants_header") + "\n\n" + list);
+        sendTextWithParticipantMenu(chatId, text, participant);
     }
 
     private String buildPreferencesText(PreferenceSummary summary, List<ParticipantView> candidates) {
         Map<Long, String> names = candidates.stream()
-                .collect(Collectors.toMap(ParticipantView::userId, ParticipantView::displayName, (a, b) -> a));
+                .collect(Collectors.toMap(ParticipantView::participantId, ParticipantView::displayName, (a, b) -> a));
         String positive = summary.positiveTargets().stream()
                 .map(id -> names.getOrDefault(id, "участник"))
                 .collect(Collectors.joining(", "));
@@ -301,63 +501,31 @@ public class TelegramUpdateHandler {
     }
 
     private InlineKeyboardMarkup buildPreferencesKeyboard(PreferenceSummary summary,
-                                                          List<ParticipantView> candidates) {
+                                                          List<ParticipantView> candidates,
+                                                          long participantId) {
         List<List<InlineKeyboardButton>> rows = new ArrayList<>();
         for (ParticipantView candidate : candidates) {
-            boolean positive = summary.positiveTargets().contains(candidate.userId());
-            boolean negative = summary.negativeTargets().contains(candidate.userId());
-            rows.add(List.of(
+            boolean positive = summary.positiveTargets().contains(candidate.participantId());
+            boolean negative = summary.negativeTargets().contains(candidate.participantId());
+            rows.add(row(
                     new InlineKeyboardButton(
                             buttonLabel(positive ? "✅" : "➕", candidate.displayName()),
-                            "prefs_pos:" + candidate.userId()),
+                            "p_prefs_pos:" + participantId + ":" + candidate.participantId()),
                     new InlineKeyboardButton(
                             buttonLabel(negative ? "🚫" : "➖", candidate.displayName()),
-                            "prefs_neg:" + candidate.userId())));
+                            "p_prefs_neg:" + participantId + ":" + candidate.participantId())));
         }
-        rows.add(List.of(new InlineKeyboardButton(messages.get("button.back"), "menu")));
+        rows.add(row(button("button.to_participants", "participants_list")));
         return InlineKeyboardMarkup.of(rows);
     }
 
-    /**
-     * Кнопки только для действий, доступных пользователю прямо сейчас.
-     * Новый участник видит только запись; записанный — отмену; участник
-     * события — предпочтения/пару/список; и т.д.
-     */
-    private InlineKeyboardMarkup mainKeyboard(User user) {
-        Instant now = clock.instant();
-        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+    private void sendTextWithParticipantMenu(long chatId, String text, Participant participant) {
+        send(chatId, text, participantKeyboard(participant));
+    }
 
-        events.findRegistrationOpenEvent().ifPresent(event -> {
-            EventParticipant participant = registration.findParticipant(event, user).orElse(null);
-            if (participant != null && participant.getStatus() == ParticipantStatus.REGISTERED) {
-                rows.add(row(button("button.cancel", "cancel")));
-            } else {
-                rows.add(row(button("button.register", "register")));
-            }
-        });
-
-        events.findCurrentEvent().ifPresent(event -> {
-            EventParticipant participant = registration.findParticipant(event, user).orElse(null);
-            if (participant == null) {
-                return;
-            }
-            boolean active = participant.getStatus() == ParticipantStatus.REGISTERED
-                    || participant.getStatus() == ParticipantStatus.MATCHED
-                    || participant.getStatus() == ParticipantStatus.CONFIRMED;
-            if (!active) {
-                return;
-            }
-            if (event.stageAt(now) == EventStage.PREFERENCES
-                    && participant.getStatus() == ParticipantStatus.REGISTERED) {
-                rows.add(row(button("button.preferences", "prefs")));
-            }
-            if (pairViews.currentPair(event.getId(), user.getId()).isPresent()) {
-                rows.add(row(button("button.my_pair", "my_pair")));
-            }
-            rows.add(row(button("button.participants", "participants")));
-        });
-
-        return rows.isEmpty() ? null : InlineKeyboardMarkup.of(rows);
+    private Participant requireOwned(User user, long participantId) {
+        return participantService.findOwned(user, participantId)
+                .orElseThrow(ParticipantAccessDeniedException::new);
     }
 
     private InlineKeyboardButton button(String labelKey, String callbackData) {
@@ -368,36 +536,12 @@ public class TelegramUpdateHandler {
         return List.of(buttons);
     }
 
-    private InlineKeyboardMarkup registerConfirmKeyboard() {
-        return InlineKeyboardMarkup.of(List.of(List.of(
-                button("button.register_confirm", "register_confirm"),
-                button("button.register_cancel", "register_cancel"))));
-    }
-
-    private InlineKeyboardMarkup confirmationKeyboard(long pairId) {
-        return InlineKeyboardMarkup.of(List.of(List.of(
-                new InlineKeyboardButton(messages.get("button.confirm"), "confirm:" + pairId),
-                new InlineKeyboardButton(messages.get("button.decline"), "decline:" + pairId))));
+    private InlineKeyboardMarkup keyboard(InlineKeyboardButton... buttons) {
+        return InlineKeyboardMarkup.of(List.of(row(buttons)));
     }
 
     private String format(Instant instant) {
         return DATE_FORMAT.format(instant.atZone(gameProperties.zoneId()));
-    }
-
-    private void sendMainMenu(User user, long chatId, String text) {
-        InlineKeyboardMarkup keyboard = mainKeyboard(user);
-        String fullText = keyboard == null
-                ? text + "\n\n" + messages.get("bot.no_actions")
-                : text;
-        send(chatId, fullText, keyboard);
-    }
-
-    private void sendTextWithMenu(User user, long chatId, String text) {
-        send(chatId, text, mainKeyboard(user));
-    }
-
-    private void sendText(long chatId, String text) {
-        send(chatId, text, null);
     }
 
     private void send(long chatId, String text, InlineKeyboardMarkup keyboard) {
@@ -410,7 +554,7 @@ public class TelegramUpdateHandler {
 
     private void sendTextSafe(Long chatId, String text) {
         if (chatId != null) {
-            sendText(chatId, text);
+            send(chatId, text, null);
         }
     }
 
@@ -451,7 +595,11 @@ public class TelegramUpdateHandler {
     }
 
     private static long parseId(String data) {
-        return Long.parseLong(data.substring(data.indexOf(':') + 1));
+        return parseId(data.split(":"), 1);
+    }
+
+    private static long parseId(String[] parts, int index) {
+        return Long.parseLong(parts[index]);
     }
 
     private static String buttonLabel(String prefix, String name) {

@@ -16,14 +16,11 @@ import lombok.Setter;
 import java.time.Instant;
 import java.util.Objects;
 
-/**
- * Мягкое предпочтение участника относительно другого участника события.
- */
 @Entity
 @Table(name = "preferences",
         uniqueConstraints = @UniqueConstraint(
                 name = "uq_preferences",
-                columnNames = {"event_id", "user_id", "target_user_id"}))
+                columnNames = {"event_id", "participant_id", "target_participant_id"}))
 @Getter
 @Setter
 @NoArgsConstructor
@@ -36,11 +33,11 @@ public class Preference {
     @Column(name = "event_id", nullable = false)
     private Long eventId;
 
-    @Column(name = "user_id", nullable = false)
-    private Long userId;
+    @Column(name = "participant_id", nullable = false)
+    private Long participantId;
 
-    @Column(name = "target_user_id", nullable = false)
-    private Long targetUserId;
+    @Column(name = "target_participant_id", nullable = false)
+    private Long targetParticipantId;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "preference_value", nullable = false, length = 16)
@@ -52,10 +49,10 @@ public class Preference {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
-    public Preference(Long eventId, Long userId, Long targetUserId, PreferenceValue value, Instant now) {
+    public Preference(Long eventId, Long participantId, Long targetParticipantId, PreferenceValue value, Instant now) {
         this.eventId = eventId;
-        this.userId = userId;
-        this.targetUserId = targetUserId;
+        this.participantId = participantId;
+        this.targetParticipantId = targetParticipantId;
         this.value = value;
         this.createdAt = now;
         this.updatedAt = now;

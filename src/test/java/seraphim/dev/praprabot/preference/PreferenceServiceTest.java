@@ -15,12 +15,12 @@ import seraphim.dev.praprabot.common.time.EventTimeline;
 import seraphim.dev.praprabot.event.EventService;
 import seraphim.dev.praprabot.event.EventStatus;
 import seraphim.dev.praprabot.event.GameEvent;
+import seraphim.dev.praprabot.participant.Participant;
 import seraphim.dev.praprabot.registration.EventParticipant;
 import seraphim.dev.praprabot.registration.EventParticipantRepository;
 import seraphim.dev.praprabot.registration.ParticipantStatus;
 import seraphim.dev.praprabot.registration.ParticipantView;
 import seraphim.dev.praprabot.registration.RegistrationService;
-import seraphim.dev.praprabot.user.User;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -46,42 +46,38 @@ class PreferenceServiceTest {
 
     @Mock
     private EventService eventService;
-
     @Mock
     private EventParticipantRepository participants;
-
     @Mock
     private PreferenceRepository preferences;
-
     @Mock
     private RegistrationService registrationService;
 
     private PreferenceService service;
     private GameEvent event;
-    private User user;
-    private EventParticipant participant;
+    private Participant participant;
+    private EventParticipant registration;
 
     @BeforeEach
     void setUp() {
         GameProperties properties = new GameProperties();
         properties.setMaxPositivePreferences(3);
         properties.setMaxNegativePreferences(3);
-        service = new PreferenceService(
-                eventService, participants, preferences, registrationService,
+        service = new PreferenceService(eventService, participants, preferences, registrationService,
                 properties, Clock.fixed(NOW, ZoneOffset.UTC));
 
         event = event(10L, START);
-        user = user(1L);
-        participant = new EventParticipant(event, user, null, START);
+        participant = participant(1L);
+        registration = new EventParticipant(event, participant, START);
     }
 
     @Test
     void replacesPreferencesAtomically() {
         stubActiveParticipant();
-        when(participants.findUserIdsByEventIdAndStatus(10L, ParticipantStatus.REGISTERED))
+        when(participants.findParticipantIdsByEventIdAndStatus(10L, ParticipantStatus.REGISTERED))
                 .thenReturn(List.of(1L, 2L, 3L));
 
-        PreferenceSummary summary = service.replacePreferences(user, Set.of(2L), Set.of(3L));
+        PreferenceSummary summary = service.replacePreferences(participant, Set.of(2L), Set.of(3L));
 
         assertThat(summary.positiveTargets()).containsExactly(2L);
         assertThat(summary.negativeTargets()).containsExactly(3L);
@@ -91,17 +87,18 @@ class PreferenceServiceTest {
         ArgumentCaptor<List<Preference>> captor = ArgumentCaptor.forClass(List.class);
         verify(preferences).saveAll(captor.capture());
         assertThat(captor.getValue())
-                .extracting(Preference::getTargetUserId, Preference::getValue)
+                .extracting(Preference::getTargetParticipantId, Preference::getValue)
                 .containsExactlyInAnyOrder(
                         org.assertj.core.groups.Tuple.tuple(2L, PreferenceValue.POSITIVE),
                         org.assertj.core.groups.Tuple.tuple(3L, PreferenceValue.NEGATIVE));
+        assertThat(registration.hasSubmittedPreferences()).isTrue();
     }
 
     @Test
     void enforcesPositivePreferenceLimit() {
         stubActiveParticipant();
 
-        assertThatThrownBy(() -> service.replacePreferences(user, Set.of(2L, 3L, 4L, 5L), Set.of()))
+        assertThatThrownBy(() -> service.replacePreferences(participant, Set.of(2L, 3L, 4L, 5L), Set.of()))
                 .isInstanceOf(PreferenceLimitExceededException.class)
                 .hasMessageContaining("положительных");
         verifyNoInteractions(preferences);
@@ -111,7 +108,7 @@ class PreferenceServiceTest {
     void enforcesNegativePreferenceLimit() {
         stubActiveParticipant();
 
-        assertThatThrownBy(() -> service.replacePreferences(user, Set.of(), Set.of(2L, 3L, 4L, 5L)))
+        assertThatThrownBy(() -> service.replacePreferences(participant, Set.of(), Set.of(2L, 3L, 4L, 5L)))
                 .isInstanceOf(PreferenceLimitExceededException.class)
                 .hasMessageContaining("отрицательных");
         verifyNoInteractions(preferences);
@@ -121,7 +118,7 @@ class PreferenceServiceTest {
     void forbidsChoosingYourself() {
         stubActiveParticipant();
 
-        assertThatThrownBy(() -> service.replacePreferences(user, Set.of(1L), Set.of()))
+        assertThatThrownBy(() -> service.replacePreferences(participant, Set.of(1L), Set.of()))
                 .isInstanceOf(InvalidPreferenceException.class)
                 .hasMessageContaining("самого себя");
         verifyNoInteractions(preferences);
@@ -131,7 +128,7 @@ class PreferenceServiceTest {
     void forbidsOverlappingPreferences() {
         stubActiveParticipant();
 
-        assertThatThrownBy(() -> service.replacePreferences(user, Set.of(2L), Set.of(2L)))
+        assertThatThrownBy(() -> service.replacePreferences(participant, Set.of(2L), Set.of(2L)))
                 .isInstanceOf(InvalidPreferenceException.class)
                 .hasMessageContaining("одновременно");
         verifyNoInteractions(preferences);
@@ -140,10 +137,10 @@ class PreferenceServiceTest {
     @Test
     void forbidsChoosingUnregisteredParticipant() {
         stubActiveParticipant();
-        when(participants.findUserIdsByEventIdAndStatus(10L, ParticipantStatus.REGISTERED))
+        when(participants.findParticipantIdsByEventIdAndStatus(10L, ParticipantStatus.REGISTERED))
                 .thenReturn(List.of(1L, 2L));
 
-        assertThatThrownBy(() -> service.replacePreferences(user, Set.of(99L), Set.of()))
+        assertThatThrownBy(() -> service.replacePreferences(participant, Set.of(99L), Set.of()))
                 .isInstanceOf(InvalidPreferenceException.class)
                 .hasMessageContaining("зарегистрированных");
         verifyNoInteractions(preferences);
@@ -154,18 +151,18 @@ class PreferenceServiceTest {
         GameEvent confirmationEvent = event(11L, NOW.minus(Duration.ofHours(25)));
         when(eventService.findCurrentEvent()).thenReturn(Optional.of(confirmationEvent));
 
-        assertThatThrownBy(() -> service.replacePreferences(user, Set.of(2L), Set.of()))
+        assertThatThrownBy(() -> service.replacePreferences(participant, Set.of(2L), Set.of()))
                 .isInstanceOf(PreferencesClosedException.class);
         verifyNoInteractions(preferences);
     }
 
     @Test
     void rejectsChangesForParticipantWithoutRegisteredStatus() {
-        participant.markMatched(START);
+        registration.markMatched(START);
         when(eventService.findCurrentEvent()).thenReturn(Optional.of(event));
-        when(participants.findByEventIdAndUserId(10L, 1L)).thenReturn(Optional.of(participant));
+        when(participants.findByEventIdAndParticipantId(10L, 1L)).thenReturn(Optional.of(registration));
 
-        assertThatThrownBy(() -> service.replacePreferences(user, Set.of(2L), Set.of()))
+        assertThatThrownBy(() -> service.replacePreferences(participant, Set.of(2L), Set.of()))
                 .isInstanceOf(PreferencesClosedException.class);
         verifyNoInteractions(preferences);
     }
@@ -174,7 +171,7 @@ class PreferenceServiceTest {
     void allowsClearingAllPreferences() {
         stubActiveParticipant();
 
-        PreferenceSummary summary = service.replacePreferences(user, null, null);
+        PreferenceSummary summary = service.replacePreferences(participant, null, null);
 
         assertThat(summary.positiveCount()).isZero();
         assertThat(summary.negativeCount()).isZero();
@@ -184,31 +181,31 @@ class PreferenceServiceTest {
 
     @Test
     void readsStoredPreferences() {
-        when(preferences.findByEventIdAndUserId(10L, 1L)).thenReturn(List.of(
+        when(preferences.findByEventIdAndParticipantId(10L, 1L)).thenReturn(List.of(
                 new Preference(10L, 1L, 2L, PreferenceValue.POSITIVE, NOW),
                 new Preference(10L, 1L, 3L, PreferenceValue.NEGATIVE, NOW)));
 
-        PreferenceSummary summary = service.getPreferences(event, user);
+        PreferenceSummary summary = service.getPreferences(event, participant);
 
         assertThat(summary.positiveTargets()).containsExactly(2L);
         assertThat(summary.negativeTargets()).containsExactly(3L);
     }
 
     @Test
-    void candidateListExcludesCurrentUser() {
+    void candidateListExcludesCurrentParticipant() {
         when(registrationService.listParticipants(event)).thenReturn(List.of(
-                new ParticipantView(1L, "@user1", "user1"),
-                new ParticipantView(2L, "@user2", "user2")));
+                new ParticipantView(1L, "First Last", null),
+                new ParticipantView(2L, "Second Last", null)));
 
-        List<ParticipantView> candidates = service.listCandidates(event, user);
+        List<ParticipantView> candidates = service.listCandidates(event, participant);
 
-        assertThat(candidates).extracting(ParticipantView::userId).containsExactly(2L);
-        verify(participants, never()).findByEventIdAndUserId(any(), any());
+        assertThat(candidates).extracting(ParticipantView::participantId).containsExactly(2L);
+        verify(participants, never()).findByEventIdAndParticipantId(any(), any());
     }
 
     private void stubActiveParticipant() {
         when(eventService.findCurrentEvent()).thenReturn(Optional.of(event));
-        when(participants.findByEventIdAndUserId(10L, 1L)).thenReturn(Optional.of(participant));
+        when(participants.findByEventIdAndParticipantId(10L, 1L)).thenReturn(Optional.of(registration));
     }
 
     private static GameEvent event(long id, Instant startAt) {
@@ -217,9 +214,9 @@ class PreferenceServiceTest {
         return event;
     }
 
-    private static User user(long id) {
-        User user = new User(1000L + id, "user" + id, "First", "Last", NOW);
-        ReflectionTestUtils.setField(user, "id", id);
-        return user;
+    private static Participant participant(long id) {
+        Participant participant = new Participant("Last", "First", null, null, "contact", false, null, null, NOW);
+        ReflectionTestUtils.setField(participant, "id", id);
+        return participant;
     }
 }

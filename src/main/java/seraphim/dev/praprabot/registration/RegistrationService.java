@@ -8,7 +8,7 @@ import seraphim.dev.praprabot.common.exception.NotRegisteredException;
 import seraphim.dev.praprabot.common.exception.RegistrationClosedException;
 import seraphim.dev.praprabot.event.EventService;
 import seraphim.dev.praprabot.event.GameEvent;
-import seraphim.dev.praprabot.user.User;
+import seraphim.dev.praprabot.participant.Participant;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -29,82 +29,74 @@ public class RegistrationService {
     private final EventParticipantRepository participants;
     private final Clock clock;
 
-    /**
-     * Регистрирует пользователя на открытое событие. Повторный вызов идемпотентен.
-     */
     @Transactional
-    public RegistrationResult register(User user) {
-        requirePersisted(user);
+    public RegistrationResult register(Participant participant) {
+        requirePersisted(participant);
         Instant now = clock.instant();
         GameEvent event = eventService.findRegistrationOpenEvent()
                 .orElseThrow(RegistrationClosedException::new);
 
-        Optional<EventParticipant> existing = participants.findByEventIdAndUserId(event.getId(), user.getId());
+        Optional<EventParticipant> existing = participants.findByEventIdAndParticipantId(
+                event.getId(), participant.getId());
         if (existing.isPresent()) {
-            EventParticipant participant = existing.get();
-            if (participant.getStatus() != ParticipantStatus.CANCELLED) {
-                return new RegistrationResult(event, participant, false);
+            EventParticipant registration = existing.get();
+            if (registration.getStatus() != ParticipantStatus.CANCELLED) {
+                return new RegistrationResult(event, registration, false);
             }
-            participant.reactivate(now);
-            log.info("Регистрация восстановлена: eventId={}, userId={}", event.getId(), user.getId());
-            return new RegistrationResult(event, participant, true);
+            registration.reactivate(now);
+            log.info("Регистрация восстановлена: eventId={}, participantId={}",
+                    event.getId(), participant.getId());
+            return new RegistrationResult(event, registration, true);
         }
 
-        PrioritySource prioritySource = resolvePriority(user, event);
-        EventParticipant participant = participants.save(
-                new EventParticipant(event, user, prioritySource, now));
-        log.info("Участник зарегистрирован: eventId={}, userId={}, priority={}",
-                event.getId(), user.getId(), participant.isPriority());
-        return new RegistrationResult(event, participant, true);
+        EventParticipant registration = participants.save(new EventParticipant(event, participant, now));
+        log.info("Участник зарегистрирован: eventId={}, participantId={}",
+                event.getId(), participant.getId());
+        return new RegistrationResult(event, registration, true);
     }
 
-    /**
-     * Отменяет регистрацию, пока она открыта. Повторный вызов идемпотентен.
-     */
     @Transactional
-    public RegistrationResult cancel(User user) {
-        requirePersisted(user);
+    public RegistrationResult cancel(Participant participant) {
+        requirePersisted(participant);
         Instant now = clock.instant();
         GameEvent event = eventService.findRegistrationOpenEvent()
                 .orElseThrow(RegistrationClosedException::new);
 
-        EventParticipant participant = participants.findByEventIdAndUserId(event.getId(), user.getId())
+        EventParticipant registration = participants.findByEventIdAndParticipantId(
+                        event.getId(), participant.getId())
                 .orElseThrow(NotRegisteredException::new);
 
-        if (participant.getStatus() == ParticipantStatus.CANCELLED) {
-            return new RegistrationResult(event, participant, false);
+        if (registration.getStatus() == ParticipantStatus.CANCELLED) {
+            return new RegistrationResult(event, registration, false);
         }
-        if (participant.getStatus() != ParticipantStatus.REGISTERED) {
+        if (registration.getStatus() != ParticipantStatus.REGISTERED) {
             throw new RegistrationClosedException();
         }
 
-        participant.cancel(now);
-        log.info("Регистрация отменена: eventId={}, userId={}", event.getId(), user.getId());
-        return new RegistrationResult(event, participant, true);
+        registration.cancel(now);
+        log.info("Регистрация отменена: eventId={}, participantId={}", event.getId(), participant.getId());
+        return new RegistrationResult(event, registration, true);
     }
 
     @Transactional(readOnly = true)
-    public Optional<EventParticipant> findParticipant(GameEvent event, User user) {
-        return participants.findByEventIdAndUserId(event.getId(), user.getId());
+    public Optional<EventParticipant> findParticipant(GameEvent event, Participant participant) {
+        return participants.findByEventIdAndParticipantId(event.getId(), participant.getId());
     }
 
     @Transactional(readOnly = true)
-    public boolean isRegistered(GameEvent event, User user) {
-        return findParticipant(event, user)
-                .map(EventParticipant::isRegistered)
-                .orElse(false);
+    public boolean isRegistered(GameEvent event, Participant participant) {
+        return findParticipant(event, participant).map(EventParticipant::isRegistered).orElse(false);
     }
 
-    /**
-     * Участники, которых можно показывать другим: зарегистрированные, в паре или
-     * с подтверждённой парой. Отменённые и оставшиеся без пары не входят.
-     */
     @Transactional(readOnly = true)
     public List<ParticipantView> listParticipants(GameEvent event) {
-        return participants.findWithUserByEventIdAndStatusIn(event.getId(), ACTIVE_STATUSES).stream()
-                .map(participant -> {
-                    User user = participant.getUser();
-                    return new ParticipantView(user.getId(), user.displayName(), user.getUsername());
+        return participants.findWithParticipantByEventIdAndStatusIn(event.getId(), ACTIVE_STATUSES).stream()
+                .map(registration -> {
+                    Participant participant = registration.getParticipant();
+                    String username = participant.getTelegramAccount() != null
+                            ? participant.getTelegramAccount().getUsername()
+                            : null;
+                    return new ParticipantView(participant.getId(), participant.shortName(), username);
                 })
                 .toList();
     }
@@ -114,22 +106,12 @@ public class RegistrationService {
         return participants.countByEventIdAndStatus(event.getId(), ParticipantStatus.REGISTERED);
     }
 
-    /**
-     * Приоритет резервного участника переносится только на непосредственно
-     * следующее событие и только при самостоятельной регистрации.
-     */
-    private PrioritySource resolvePriority(User user, GameEvent event) {
-        return eventService.findPreviousEvent(event)
-                .flatMap(previous -> participants.findByEventIdAndUserId(previous.getId(), user.getId()))
-                .filter(previous -> previous.isPriority()
-                        && previous.getStatus() == ParticipantStatus.WITHOUT_PAIR)
-                .map(previous -> PrioritySource.WITHOUT_PAIR_AT_DEADLINE)
-                .orElse(null);
-    }
-
-    private static void requirePersisted(User user) {
-        if (user.getId() == null) {
-            throw new IllegalStateException("Пользователь должен быть сохранён до регистрации");
+    private static void requirePersisted(Participant participant) {
+        if (participant.getId() == null) {
+            throw new IllegalStateException("Участник должен быть сохранён до регистрации");
+        }
+        if (participant.isDeleted()) {
+            throw new IllegalStateException("Участник удалён");
         }
     }
 }

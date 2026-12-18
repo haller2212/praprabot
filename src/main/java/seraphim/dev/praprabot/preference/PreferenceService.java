@@ -13,12 +13,12 @@ import seraphim.dev.praprabot.common.exception.PreferencesClosedException;
 import seraphim.dev.praprabot.common.time.EventStage;
 import seraphim.dev.praprabot.event.EventService;
 import seraphim.dev.praprabot.event.GameEvent;
+import seraphim.dev.praprabot.participant.Participant;
 import seraphim.dev.praprabot.registration.EventParticipant;
 import seraphim.dev.praprabot.registration.EventParticipantRepository;
 import seraphim.dev.praprabot.registration.ParticipantStatus;
 import seraphim.dev.praprabot.registration.ParticipantView;
 import seraphim.dev.praprabot.registration.RegistrationService;
-import seraphim.dev.praprabot.user.User;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -40,13 +40,11 @@ public class PreferenceService {
     private final GameProperties properties;
     private final Clock clock;
 
-    /**
-     * Полностью заменяет набор предпочтений участника. Разрешено только в первые
-     * 24 часа события и только зарегистрированному участнику.
-     */
     @Transactional
-    public PreferenceSummary replacePreferences(User user, Set<Long> positiveTargets, Set<Long> negativeTargets) {
-        requirePersisted(user);
+    public PreferenceSummary replacePreferences(Participant participant,
+                                                Set<Long> positiveTargets,
+                                                Set<Long> negativeTargets) {
+        requirePersisted(participant);
         Instant now = clock.instant();
         GameEvent event = eventService.findCurrentEvent().orElseThrow(EventNotActiveException::new);
 
@@ -54,60 +52,61 @@ public class PreferenceService {
             throw new PreferencesClosedException();
         }
 
-        EventParticipant participant = participants.findByEventIdAndUserId(event.getId(), user.getId())
+        EventParticipant registration = participants.findByEventIdAndParticipantId(
+                        event.getId(), participant.getId())
                 .orElseThrow(NotRegisteredException::new);
-        if (!participant.isRegistered()) {
+        if (!registration.isRegistered()) {
             throw new PreferencesClosedException();
         }
 
         Set<Long> positive = normalize(positiveTargets);
         Set<Long> negative = normalize(negativeTargets);
 
-        validateSelf(user, positive, negative);
+        validateSelf(participant, positive, negative);
         validateDisjoint(positive, negative);
         validateLimits(positive, negative);
         validateTargets(event, positive, negative);
 
-        preferences.deleteAllForParticipant(event.getId(), user.getId());
+        preferences.deleteAllForParticipant(event.getId(), participant.getId());
         List<Preference> entities = new ArrayList<>(positive.size() + negative.size());
         positive.forEach(targetId ->
-                entities.add(new Preference(event.getId(), user.getId(), targetId, PreferenceValue.POSITIVE, now)));
+                entities.add(new Preference(event.getId(), participant.getId(), targetId,
+                        PreferenceValue.POSITIVE, now)));
         negative.forEach(targetId ->
-                entities.add(new Preference(event.getId(), user.getId(), targetId, PreferenceValue.NEGATIVE, now)));
+                entities.add(new Preference(event.getId(), participant.getId(), targetId,
+                        PreferenceValue.NEGATIVE, now)));
         preferences.saveAll(entities);
-        participant.markPreferencesSubmitted(now);
+        registration.markPreferencesSubmitted(now);
 
-        log.info("Предпочтения сохранены: eventId={}, userId={}, positive={}, negative={}",
-                event.getId(), user.getId(), positive.size(), negative.size());
+        log.info("Предпочтения сохранены: eventId={}, participantId={}, positive={}, negative={}",
+                event.getId(), participant.getId(), positive.size(), negative.size());
         return new PreferenceSummary(event, positive, negative);
     }
 
     @Transactional(readOnly = true)
-    public PreferenceSummary getPreferences(GameEvent event, User user) {
+    public PreferenceSummary getPreferences(GameEvent event, Participant participant) {
         Set<Long> positive = new HashSet<>();
         Set<Long> negative = new HashSet<>();
-        for (Preference preference : preferences.findByEventIdAndUserId(event.getId(), user.getId())) {
+        for (Preference preference : preferences.findByEventIdAndParticipantId(
+                event.getId(), participant.getId())) {
             if (preference.getValue() == PreferenceValue.POSITIVE) {
-                positive.add(preference.getTargetUserId());
+                positive.add(preference.getTargetParticipantId());
             } else {
-                negative.add(preference.getTargetUserId());
+                negative.add(preference.getTargetParticipantId());
             }
         }
         return new PreferenceSummary(event, positive, negative);
     }
 
-    /**
-     * Участники, доступные для выбора: все активные участники события, кроме самого пользователя.
-     */
     @Transactional(readOnly = true)
-    public List<ParticipantView> listCandidates(GameEvent event, User user) {
+    public List<ParticipantView> listCandidates(GameEvent event, Participant participant) {
         return registrationService.listParticipants(event).stream()
-                .filter(candidate -> !candidate.userId().equals(user.getId()))
+                .filter(candidate -> !candidate.participantId().equals(participant.getId()))
                 .toList();
     }
 
-    private void validateSelf(User user, Set<Long> positive, Set<Long> negative) {
-        if (positive.contains(user.getId()) || negative.contains(user.getId())) {
+    private void validateSelf(Participant participant, Set<Long> positive, Set<Long> negative) {
+        if (positive.contains(participant.getId()) || negative.contains(participant.getId())) {
             throw new InvalidPreferenceException("Нельзя указать самого себя");
         }
     }
@@ -138,7 +137,7 @@ public class PreferenceService {
         if (targets.isEmpty()) {
             return;
         }
-        Set<Long> registered = new HashSet<>(participants.findUserIdsByEventIdAndStatus(
+        Set<Long> registered = new HashSet<>(participants.findParticipantIdsByEventIdAndStatus(
                 event.getId(), ParticipantStatus.REGISTERED));
         if (!registered.containsAll(targets)) {
             throw new InvalidPreferenceException(
@@ -156,9 +155,9 @@ public class PreferenceService {
         return Set.copyOf(targets);
     }
 
-    private static void requirePersisted(User user) {
-        if (user.getId() == null) {
-            throw new IllegalStateException("Пользователь должен быть сохранён до изменения предпочтений");
+    private static void requirePersisted(Participant participant) {
+        if (participant.getId() == null) {
+            throw new IllegalStateException("Участник должен быть сохранён до изменения предпочтений");
         }
     }
 }

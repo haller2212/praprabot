@@ -31,10 +31,6 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-/**
- * Применяет результат алгоритма подбора к БД: создаёт пары, записи подтверждений
- * и переводит участников в статус «ожидает подтверждения».
- */
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -53,11 +49,6 @@ public class PairingService {
     private final GameProperties properties;
     private final Clock clock;
 
-    /**
-     * Первичный подбор: выполняется после окна предпочтений или досрочно, если
-     * это разрешено конфигурацией и все участники сохранили предпочтения.
-     * Идемпотентен: повторный вызов не создаёт новые пары.
-     */
     @Transactional
     public PairingResult runPrimaryMatching(long eventId) {
         Instant now = clock.instant();
@@ -87,15 +78,11 @@ public class PairingService {
         List<Pair> created = persistPairs(event, result, now);
         executions.save(EventStageExecution.done(eventId, EventTask.PREFERENCES_CLOSED, now));
 
-        log.info("Первичный подбор выполнен: eventId={}, pairs={}, unmatched={}",
+        log.info("Распределение выполнено: eventId={}, pairs={}, unmatched={}",
                 eventId, created.size(), result.unmatchedUserIds().size());
         return new PairingResult(created, result.unmatchedUserIds().size());
     }
 
-    /**
-     * Повторный подбор свободных участников. Вызывается внутри транзакции
-     * отказа, когда строка события уже заблокирована.
-     */
     @Transactional(propagation = Propagation.MANDATORY)
     public List<Pair> rematchFreeParticipants(GameEvent event, Instant now) {
         if (!now.isBefore(event.timeline().matchingDeadline())) {
@@ -109,9 +96,6 @@ public class PairingService {
         return created;
     }
 
-    /**
-     * Проверка готовности к первичному подбору без изменения состояния.
-     */
     public boolean canRunPrimaryMatching(GameEvent event) {
         Instant now = clock.instant();
         if (now.isBefore(event.getStartAt())) {
@@ -140,9 +124,9 @@ public class PairingService {
             return List.of();
         }
         Map<Long, EventParticipant> free = participants
-                .findWithUserByEventIdAndStatusIn(event.getId(), List.of(ParticipantStatus.REGISTERED))
+                .findWithParticipantByEventIdAndStatusIn(event.getId(), List.of(ParticipantStatus.REGISTERED))
                 .stream()
-                .collect(Collectors.toMap(participant -> participant.getUser().getId(), Function.identity()));
+                .collect(Collectors.toMap(registration -> registration.getParticipant().getId(), Function.identity()));
 
         List<Pair> created = new ArrayList<>(result.pairs().size());
         for (MatchingEdge edge : result.pairs()) {
@@ -157,7 +141,7 @@ public class PairingService {
             confirmations.save(PairConfirmation.pending(pair.getId(), edge.user2Id()));
             first.markMatched(now);
             second.markMatched(now);
-            notificationService.pairAssigned(pair, first.getUser(), second.getUser());
+            notificationService.pairAssigned(pair, first.getParticipant(), second.getParticipant());
             created.add(pair);
         }
         return created;

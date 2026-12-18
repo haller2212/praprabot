@@ -16,16 +16,11 @@ import lombok.Setter;
 import java.time.Instant;
 import java.util.Objects;
 
-/**
- * Пара участников события. Участники хранятся в каноническом порядке
- * (user1_id &lt; user2_id), чтобы одна и та же комбинация не дублировалась.
- * Распавшиеся пары не удаляются — это история.
- */
 @Entity
 @Table(name = "pairs",
         uniqueConstraints = @UniqueConstraint(
-                name = "uq_pairs_event_users",
-                columnNames = {"event_id", "user1_id", "user2_id"}))
+                name = "uq_pairs_event_participants",
+                columnNames = {"event_id", "participant1_id", "participant2_id"}))
 @Getter
 @Setter
 @NoArgsConstructor
@@ -38,11 +33,11 @@ public class Pair {
     @Column(name = "event_id", nullable = false)
     private Long eventId;
 
-    @Column(name = "user1_id", nullable = false)
-    private Long user1Id;
+    @Column(name = "participant1_id", nullable = false)
+    private Long participant1Id;
 
-    @Column(name = "user2_id", nullable = false)
-    private Long user2Id;
+    @Column(name = "participant2_id", nullable = false)
+    private Long participant2Id;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
@@ -64,36 +59,37 @@ public class Pair {
     @Column(name = "dissolution_reason", length = 32)
     private DissolutionReason dissolutionReason;
 
-    public static Pair pending(Long eventId, Long firstUserId, Long secondUserId, Instant now) {
+    public static Pair pending(Long eventId, Long firstParticipantId, Long secondParticipantId, Instant now) {
         Objects.requireNonNull(eventId, "eventId");
-        Objects.requireNonNull(firstUserId, "firstUserId");
-        Objects.requireNonNull(secondUserId, "secondUserId");
-        if (firstUserId.equals(secondUserId)) {
+        Objects.requireNonNull(firstParticipantId, "firstParticipantId");
+        Objects.requireNonNull(secondParticipantId, "secondParticipantId");
+        if (firstParticipantId.equals(secondParticipantId)) {
             throw new IllegalArgumentException("Пара не может состоять из одного участника");
         }
         Pair pair = new Pair();
         pair.eventId = eventId;
-        pair.user1Id = Math.min(firstUserId, secondUserId);
-        pair.user2Id = Math.max(firstUserId, secondUserId);
+        pair.participant1Id = Math.min(firstParticipantId, secondParticipantId);
+        pair.participant2Id = Math.max(firstParticipantId, secondParticipantId);
         pair.status = PairStatus.PENDING;
         pair.createdAt = now;
         pair.updatedAt = now;
         return pair;
     }
 
-    public boolean involves(Long userId) {
-        return userId != null && (userId.equals(user1Id) || userId.equals(user2Id));
+    public boolean involves(Long participantId) {
+        return participantId != null
+                && (participantId.equals(participant1Id) || participantId.equals(participant2Id));
     }
 
-    public Long partnerOf(Long userId) {
-        if (userId == null) {
+    public Long partnerOf(Long participantId) {
+        if (participantId == null) {
             return null;
         }
-        if (userId.equals(user1Id)) {
-            return user2Id;
+        if (participantId.equals(participant1Id)) {
+            return participant2Id;
         }
-        if (userId.equals(user2Id)) {
-            return user1Id;
+        if (participantId.equals(participant2Id)) {
+            return participant1Id;
         }
         return null;
     }

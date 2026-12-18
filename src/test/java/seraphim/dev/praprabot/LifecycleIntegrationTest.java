@@ -17,6 +17,10 @@ import seraphim.dev.praprabot.event.EventStageExecutionRepository;
 import seraphim.dev.praprabot.event.EventStatus;
 import seraphim.dev.praprabot.event.GameEvent;
 import seraphim.dev.praprabot.pair.PairRepository;
+import seraphim.dev.praprabot.participant.Participant;
+import seraphim.dev.praprabot.participant.ParticipantRepository;
+import seraphim.dev.praprabot.region.Region;
+import seraphim.dev.praprabot.region.RegionRepository;
 import seraphim.dev.praprabot.pair.PairStatus;
 import seraphim.dev.praprabot.registration.EventParticipant;
 import seraphim.dev.praprabot.registration.EventParticipantRepository;
@@ -70,6 +74,12 @@ class LifecycleIntegrationTest {
     @Autowired
     private UserRepository users;
 
+    @Autowired
+    private ParticipantRepository participantRepository;
+
+    @Autowired
+    private RegionRepository regions;
+
     @Test
     void startsEventAndRunsPrimaryMatchingOnce() {
         Instant now = Instant.now();
@@ -103,7 +113,7 @@ class LifecycleIntegrationTest {
                 .isTrue();
         assertThat(participants.findByEventIdAndStatus(event.getId(), ParticipantStatus.WITHOUT_PAIR))
                 .hasSize(3)
-                .allMatch(EventParticipant::isPriority);
+                .allMatch(registration -> registration.getParticipant().getWaitingPriority() > 0);
         assertThat(pairs.findByEventIdAndStatusIn(event.getId(),
                 List.of(PairStatus.PENDING, PairStatus.CONFIRMED))).isEmpty();
     }
@@ -128,14 +138,18 @@ class LifecycleIntegrationTest {
         return events.save(event);
     }
 
-    private List<User> createParticipants(GameEvent event, int count) {
+    private List<Participant> createParticipants(GameEvent event, int count) {
         Instant now = Instant.now();
-        List<User> created = new ArrayList<>(count);
+        Region region = regions.findByNameIgnoreCase("Центральный").orElseThrow();
+        List<Participant> created = new ArrayList<>(count);
         for (int index = 0; index < count; index++) {
             User user = users.save(new User(
                     TELEGRAM_IDS.incrementAndGet(), "life-" + TELEGRAM_IDS.get(), "First", "Last", now));
-            participants.save(new EventParticipant(event, user, null, now));
-            created.add(user);
+            Participant participant = participantRepository.save(new Participant(
+                    "Last" + TELEGRAM_IDS.get(), "First" + TELEGRAM_IDS.get(), null, region,
+                    "contact-" + TELEGRAM_IDS.get(), true, user, user, now));
+            participants.save(new EventParticipant(event, participant, now));
+            created.add(participant);
         }
         return created;
     }

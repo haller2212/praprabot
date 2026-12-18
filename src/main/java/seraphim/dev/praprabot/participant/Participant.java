@@ -41,7 +41,7 @@ public class Participant {
     @Column(name = "middle_name", length = 128)
     private String middleName;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @ManyToOne(fetch = FetchType.EAGER, optional = false)
     @JoinColumn(name = "region_id", nullable = false)
     private Region region;
 
@@ -119,5 +119,25 @@ public class Participant {
 
     public boolean isRepresented() {
         return telegramAccount == null;
+    }
+
+    public void increaseWaitingPriority(Instant now) {
+        this.waitingPriority++;
+        this.updatedAt = now;
+    }
+
+    public void resetWaitingPriority(Instant now) {
+        this.waitingPriority = 0;
+        this.updatedAt = now;
+    }
+
+    public void increaseMissedConditions(Instant now) {
+        this.missedConditions++;
+        this.updatedAt = now;
+    }
+
+    public void resetMissedConditions(Instant now) {
+        this.missedConditions = 0;
+        this.updatedAt = now;
     }
 }

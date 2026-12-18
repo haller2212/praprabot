@@ -16,7 +16,6 @@ import seraphim.dev.praprabot.event.EventStageExecution;
 import seraphim.dev.praprabot.event.EventStageExecutionRepository;
 import seraphim.dev.praprabot.event.EventStatus;
 import seraphim.dev.praprabot.event.GameEvent;
-import seraphim.dev.praprabot.matching.PairingService;
 import seraphim.dev.praprabot.notification.NotificationService;
 import seraphim.dev.praprabot.pair.ConfirmationStatus;
 import seraphim.dev.praprabot.pair.DissolutionReason;
@@ -24,10 +23,8 @@ import seraphim.dev.praprabot.pair.Pair;
 import seraphim.dev.praprabot.pair.PairConfirmation;
 import seraphim.dev.praprabot.pair.PairConfirmationRepository;
 import seraphim.dev.praprabot.pair.PairRepository;
-import seraphim.dev.praprabot.pair.PairRestriction;
-import seraphim.dev.praprabot.pair.PairRestrictionRepository;
 import seraphim.dev.praprabot.pair.PairStatus;
-import seraphim.dev.praprabot.pair.RestrictionReason;
+import seraphim.dev.praprabot.participant.Participant;
 import seraphim.dev.praprabot.registration.EventParticipant;
 import seraphim.dev.praprabot.registration.EventParticipantRepository;
 import seraphim.dev.praprabot.registration.ParticipantStatus;
@@ -36,12 +33,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 
-/**
- * Подтверждение и отказ от пары, роспуск пар и закрытие окна подтверждений.
- *
- * <p>Все операции, меняющие пару, блокируют строку события, затем строку пары.
- * Единый порядок блокировок исключает взаимные блокировки и двойные назначения.
- */
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -51,24 +42,18 @@ public class ConfirmationService {
     private final EventParticipantRepository participants;
     private final PairRepository pairs;
     private final PairConfirmationRepository confirmations;
-    private final PairRestrictionRepository restrictions;
-    private final PairingService pairingService;
     private final NotificationService notificationService;
     private final EventStageExecutionRepository executions;
     private final Clock clock;
 
-    /**
-     * Подтверждение пары участником. Пара становится подтверждённой только после
-     * согласия обоих; повторный вызов идемпотентен.
-     */
     @Transactional
-    public ConfirmationOutcome confirm(long userId, long pairId) {
+    public ConfirmationOutcome confirm(long participantId, long pairId) {
         Instant now = clock.instant();
         LockedPair locked = lockPair(pairId);
         Pair pair = locked.pair();
         GameEvent event = locked.event();
 
-        if (!pair.involves(userId)) {
+        if (!pair.involves(participantId)) {
             throw new PairAccessDeniedException();
         }
         if (pair.getStatus() == PairStatus.DISSOLVED) {
@@ -80,7 +65,7 @@ public class ConfirmationService {
 
         ensureWindowOpen(event, now);
 
-        PairConfirmation mine = confirmationFor(pair.getId(), userId);
+        PairConfirmation mine = confirmationFor(pair.getId(), participantId);
         if (!mine.isAccepted()) {
             mine.accept(now);
             if (allAccepted(pair.getId())) {
@@ -94,23 +79,18 @@ public class ConfirmationService {
         return new ConfirmationOutcome(pair, event, pair.isConfirmed(), List.of());
     }
 
-    /**
-     * Отказ от пары. Пара распускается немедленно, между участниками создаётся
-     * взаимный жёсткий запрет, оба возвращаются в пул свободных и участвуют в
-     * повторном подборе до дедлайна.
-     */
     @Transactional
-    public ConfirmationOutcome decline(long userId, long pairId) {
+    public ConfirmationOutcome decline(long participantId, long pairId) {
         Instant now = clock.instant();
         LockedPair locked = lockPair(pairId);
         Pair pair = locked.pair();
         GameEvent event = locked.event();
 
-        if (!pair.involves(userId)) {
+        if (!pair.involves(participantId)) {
             throw new PairAccessDeniedException();
         }
 
-        PairConfirmation mine = confirmationFor(pair.getId(), userId);
+        PairConfirmation mine = confirmationFor(pair.getId(), participantId);
         if (pair.getStatus() == PairStatus.DISSOLVED) {
             if (mine.getStatus() == ConfirmationStatus.DECLINED) {
                 return new ConfirmationOutcome(pair, event, false, List.of());
@@ -123,22 +103,22 @@ public class ConfirmationService {
 
         ensureWindowOpen(event, now);
 
+        long rejectedId = pair.partnerOf(participantId);
         mine.decline(now);
         pair.dissolve(DissolutionReason.DECLINED, now);
-        ensureRestriction(event.getId(), pair, RestrictionReason.DECLINED, now);
         freeParticipants(event.getId(), pair, now);
+        participant(event.getId(), rejectedId).addTemporaryPriority(now);
 
-        List<Pair> rematched = pairingService.rematchFreeParticipants(event, now);
-        notificationService.pairDeclined(pair, userId);
-        log.info("Пара распущена по отказу: eventId={}, pairId={}, rematched={}",
-                event.getId(), pair.getId(), rematched.size());
-        return new ConfirmationOutcome(pair, event, false, rematched);
+        // Новые предложения формируются только в плановые раунды подбора (ТЗ v2.0).
+        notificationService.pairDeclined(pair, participantId);
+        log.info("Пара распущена по отказу: eventId={}, pairId={}", event.getId(), pair.getId());
+        return new ConfirmationOutcome(pair, event, false, List.of());
     }
 
     /**
-     * Момент start_at + 48 часов: неподтверждённые пары распускаются, все
-     * оставшиеся без подтверждённой пары получают приоритет на следующее событие.
-     * Идемпотентно.
+     * Закрытие окна подтверждений: неподтверждённые пары распускаются,
+     * оставшиеся без пары получают приоритет ожидания, подтверждённые
+     * участники сбрасывают приоритет.
      */
     @Transactional
     public ConfirmationWindowResult closeConfirmationWindow(long eventId) {
@@ -157,18 +137,31 @@ public class ConfirmationService {
         int withoutPair = 0;
         for (Pair pair : pairs.findByEventIdAndStatusIn(eventId, List.of(PairStatus.PENDING))) {
             pair.dissolve(DissolutionReason.TIMEOUT, now);
-            ensureRestriction(eventId, pair, RestrictionReason.TIMEOUT, now);
-            for (long userId : List.of(pair.getUser1Id(), pair.getUser2Id())) {
-                participant(eventId, userId).markWithoutPair(now);
+            for (long participantId : List.of(pair.getParticipant1Id(), pair.getParticipant2Id())) {
+                EventParticipant registration = participant(eventId, participantId);
+                registration.markWithoutPair(now);
+                registration.getParticipant().increaseWaitingPriority(now);
                 withoutPair++;
             }
             dissolvedPairs++;
         }
 
-        for (EventParticipant participant : participants.findByEventIdAndStatus(
+        for (EventParticipant registration : participants.findByEventIdAndStatus(
                 eventId, ParticipantStatus.REGISTERED)) {
-            participant.markWithoutPair(now);
+            registration.markWithoutPair(now);
+            registration.getParticipant().increaseWaitingPriority(now);
             withoutPair++;
+        }
+
+        for (Pair pair : pairs.findByEventIdAndStatusIn(eventId, List.of(PairStatus.CONFIRMED))) {
+            participant(eventId, pair.getParticipant1Id()).getParticipant().resetWaitingPriority(now);
+            participant(eventId, pair.getParticipant2Id()).getParticipant().resetWaitingPriority(now);
+        }
+
+        for (EventParticipant registration : participants.findByEventIdAndStatusIn(
+                eventId, List.of(ParticipantStatus.REGISTERED, ParticipantStatus.MATCHED,
+                        ParticipantStatus.CONFIRMED, ParticipantStatus.WITHOUT_PAIR))) {
+            registration.getParticipant().resetMissedConditions(now);
         }
 
         executions.save(EventStageExecution.done(eventId, EventTask.CONFIRMATION_CLOSED, now));
@@ -186,9 +179,9 @@ public class ConfirmationService {
         }
     }
 
-    private PairConfirmation confirmationFor(long pairId, long userId) {
-        return confirmations.findByPairIdAndUserId(pairId, userId)
-                .orElseGet(() -> confirmations.save(PairConfirmation.pending(pairId, userId)));
+    private PairConfirmation confirmationFor(long pairId, long participantId) {
+        return confirmations.findByPairIdAndParticipantId(pairId, participantId)
+                .orElseGet(() -> confirmations.save(PairConfirmation.pending(pairId, participantId)));
     }
 
     private boolean allAccepted(long pairId) {
@@ -197,32 +190,21 @@ public class ConfirmationService {
     }
 
     private void markParticipantsConfirmed(long eventId, Pair pair, Instant now) {
-        participant(eventId, pair.getUser1Id()).markConfirmed(now);
-        participant(eventId, pair.getUser2Id()).markConfirmed(now);
+        participant(eventId, pair.getParticipant1Id()).markConfirmed(now);
+        participant(eventId, pair.getParticipant2Id()).markConfirmed(now);
     }
 
     private void freeParticipants(long eventId, Pair pair, Instant now) {
-        participant(eventId, pair.getUser1Id()).free(now);
-        participant(eventId, pair.getUser2Id()).free(now);
+        participant(eventId, pair.getParticipant1Id()).free(now);
+        participant(eventId, pair.getParticipant2Id()).free(now);
     }
 
-    private EventParticipant participant(long eventId, long userId) {
-        return participants.findByEventIdAndUserId(eventId, userId)
+    private EventParticipant participant(long eventId, long participantId) {
+        return participants.findByEventIdAndParticipantId(eventId, participantId)
                 .orElseThrow(() -> new IllegalStateException(
-                        "Участник " + userId + " отсутствует в событии " + eventId));
+                        "Участник " + participantId + " отсутствует в событии " + eventId));
     }
 
-    private void ensureRestriction(long eventId, Pair pair, RestrictionReason reason, Instant now) {
-        long low = Math.min(pair.getUser1Id(), pair.getUser2Id());
-        long high = Math.max(pair.getUser1Id(), pair.getUser2Id());
-        if (!restrictions.existsByEventIdAndUserLowIdAndUserHighId(eventId, low, high)) {
-            restrictions.save(PairRestriction.between(eventId, low, high, reason, now));
-        }
-    }
-
-    /**
-     * Блокировка события и пары в едином порядке: сначала событие, затем пара.
-     */
     private LockedPair lockPair(long pairId) {
         Pair snapshot = pairs.findById(pairId)
                 .orElseThrow(() -> new PairNotFoundException(pairId));

@@ -9,5 +9,5 @@ public interface PairConfirmationRepository extends JpaRepository<PairConfirmati
 
     List<PairConfirmation> findByPairId(Long pairId);
 
-    Optional<PairConfirmation> findByPairIdAndUserId(Long pairId, Long userId);
+    Optional<PairConfirmation> findByPairIdAndParticipantId(Long pairId, Long participantId);
 }

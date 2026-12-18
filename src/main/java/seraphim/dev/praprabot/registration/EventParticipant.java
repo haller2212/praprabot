@@ -16,7 +16,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 import seraphim.dev.praprabot.event.GameEvent;
-import seraphim.dev.praprabot.user.User;
+import seraphim.dev.praprabot.participant.Participant;
 
 import java.time.Instant;
 import java.util.Objects;
@@ -25,7 +25,7 @@ import java.util.Objects;
 @Table(name = "event_participants",
         uniqueConstraints = @UniqueConstraint(
                 name = "uq_event_participants",
-                columnNames = {"event_id", "user_id"}))
+                columnNames = {"event_id", "participant_id"}))
 @Getter
 @Setter
 @NoArgsConstructor
@@ -40,19 +40,18 @@ public class EventParticipant {
     private GameEvent event;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "user_id", nullable = false)
-    private User user;
+    @JoinColumn(name = "participant_id", nullable = false)
+    private Participant participant;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
     private ParticipantStatus status;
 
-    @Column(nullable = false)
-    private boolean priority;
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "priority_source", length = 32)
-    private PrioritySource prioritySource;
+    /**
+     * Временный приоритет текущего условия после отказа второй стороны.
+     */
+    @Column(name = "temporary_priority", nullable = false)
+    private int temporaryPriority;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -67,12 +66,10 @@ public class EventParticipant {
     @Column(name = "preferences_submitted_at")
     private Instant preferencesSubmittedAt;
 
-    public EventParticipant(GameEvent event, User user, PrioritySource prioritySource, Instant now) {
+    public EventParticipant(GameEvent event, Participant participant, Instant now) {
         this.event = event;
-        this.user = user;
+        this.participant = participant;
         this.status = ParticipantStatus.REGISTERED;
-        this.priority = prioritySource != null;
-        this.prioritySource = prioritySource;
         this.createdAt = now;
         this.updatedAt = now;
     }
@@ -83,8 +80,6 @@ public class EventParticipant {
 
     public void cancel(Instant now) {
         this.status = ParticipantStatus.CANCELLED;
-        this.priority = false;
-        this.prioritySource = null;
         this.preferencesSubmittedAt = null;
         this.updatedAt = now;
     }
@@ -103,9 +98,6 @@ public class EventParticipant {
         this.updatedAt = now;
     }
 
-    /**
-     * Возвращает участника в пул свободных после роспуска пары.
-     */
     public void free(Instant now) {
         this.status = ParticipantStatus.REGISTERED;
         this.updatedAt = now;
@@ -121,13 +113,13 @@ public class EventParticipant {
         this.updatedAt = now;
     }
 
-    /**
-     * Участник остался без пары к дедлайну: получает приоритет на следующее событие.
-     */
     public void markWithoutPair(Instant now) {
         this.status = ParticipantStatus.WITHOUT_PAIR;
-        this.priority = true;
-        this.prioritySource = PrioritySource.WITHOUT_PAIR_AT_DEADLINE;
+        this.updatedAt = now;
+    }
+
+    public void addTemporaryPriority(Instant now) {
+        this.temporaryPriority++;
         this.updatedAt = now;
     }
 
