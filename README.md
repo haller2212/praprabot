@@ -1,12 +1,12 @@
 [![CI](https://github.com/haller2212/praprabot/actions/workflows/ci.yml/badge.svg)](https://github.com/haller2212/praprabot/actions/workflows/ci.yml)
 
-# Telegram-бот «Тайная дружба»
+# Telegram-бот «Молитвенные Друзья»
 
-Автоматически организует повторяющиеся двухнедельные события «Тайная дружба»:
+Telegram-бот для организации молитвенных пар в церковном сообществе. Версия 2.0:
 регистрация, предпочтения, подбор пар, подтверждение участия и повторное
 распределение после отказов.
 
-Требования: [ТЗ v1.0](docs/TZ_clean.md). План этапов: [ROADMAP.md](docs/ROADMAP.md).
+Требования: [ТЗ v2.0](docs/v2/TZ_Molitvennye_Druzya_v2.0.pdf) (текст: [TXT](docs/v2/TZ_Molitvennye_Druzya_v2.0.txt)), [ТЗ v1.0](docs/TZ_clean.md). План этапов: [ROADMAP.md](docs/ROADMAP.md).
 Принятые решения: [DECISIONS.md](docs/DECISIONS.md). Деплой: [DEPLOY.md](docs/DEPLOY.md).
 Приёмка: [ACCEPTANCE.md](docs/ACCEPTANCE.md).
 

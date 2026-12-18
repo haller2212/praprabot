@@ -29,6 +29,11 @@ public class TelegramProperties {
     private List<Long> adminIds = new ArrayList<>();
 
     /**
+     * Telegram ID владельца проекта (единственный владелец).
+     */
+    private Long ownerId;
+
+    /**
      * Таймаут long polling getUpdates.
      */
     private Duration pollTimeout = Duration.ofSeconds(25);

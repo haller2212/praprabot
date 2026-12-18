@@ -7,7 +7,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 import seraphim.dev.praprabot.common.config.GameProperties;
-import seraphim.dev.praprabot.common.config.TelegramProperties;
 import seraphim.dev.praprabot.common.time.EventStage;
 import seraphim.dev.praprabot.common.time.EventTimeline;
 import seraphim.dev.praprabot.event.EventStatus;
@@ -37,6 +36,8 @@ class AdminCommandHandlerTest {
     private AdminService adminService;
     @Mock
     private TelegramApi api;
+    @Mock
+    private AdministratorService administratorService;
 
     private AdminCommandHandler handler;
     private User admin;
@@ -44,17 +45,16 @@ class AdminCommandHandlerTest {
 
     @BeforeEach
     void setUp() {
-        TelegramProperties telegramProperties = new TelegramProperties();
-        telegramProperties.setAdminIds(List.of(100L));
         GameProperties gameProperties = new GameProperties();
         gameProperties.setTimezone("UTC");
-        handler = new AdminCommandHandler(adminService, telegramProperties, api, gameProperties);
+        handler = new AdminCommandHandler(adminService, administratorService, api, gameProperties);
         admin = user(1L, 100L, "admin");
         regular = user(2L, 200L, "regular");
     }
 
     @Test
     void showsMenuForAdminCommand() {
+        when(administratorService.isAdmin(admin.getTelegramId())).thenReturn(true);
         handler.handleCommand(admin, 500L, "/admin");
 
         verify(api).sendMessage(eq(500L), contains("Админ-панель"), any(InlineKeyboardMarkup.class));
@@ -62,6 +62,7 @@ class AdminCommandHandlerTest {
 
     @Test
     void deniesNonAdmin() {
+        when(administratorService.isAdmin(regular.getTelegramId())).thenReturn(false);
         handler.handleCallback(regular, 500L, 10L, "admin_status");
 
         verify(api).sendMessage(eq(500L), contains("Недостаточно прав"), isNull());
@@ -70,6 +71,7 @@ class AdminCommandHandlerTest {
 
     @Test
     void rendersStatusForAdmin() {
+        when(administratorService.isAdmin(admin.getTelegramId())).thenReturn(true);
         AdminEventView view = view();
         when(adminService.currentEvent()).thenReturn(Optional.of(view));
 
@@ -81,6 +83,7 @@ class AdminCommandHandlerTest {
 
     @Test
     void cancelsEventAfterConfirmation() {
+        when(administratorService.isAdmin(admin.getTelegramId())).thenReturn(true);
         GameEvent cancelled = view().event();
         when(adminService.cancelCurrentEvent()).thenReturn(cancelled);
 

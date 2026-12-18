@@ -56,6 +56,7 @@ app:
     username: ${TELEGRAM_BOT_USERNAME:}
     api-url: ${TELEGRAM_API_URL:https://api.telegram.org}
     polling-enabled: ${TELEGRAM_POLLING_ENABLED:true}
+    owner-id: ${TELEGRAM_OWNER_ID:}
     admin-ids: ${TELEGRAM_ADMIN_IDS:}
     poll-timeout: ${TELEGRAM_POLL_TIMEOUT:25s}
     poll-interval-ms: ${TELEGRAM_POLL_INTERVAL_MS:1000}

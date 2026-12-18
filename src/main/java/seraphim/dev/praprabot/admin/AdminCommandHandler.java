@@ -3,9 +3,7 @@ package seraphim.dev.praprabot.admin;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
-import seraphim.dev.praprabot.admin.AdminService;
 import seraphim.dev.praprabot.common.config.GameProperties;
-import seraphim.dev.praprabot.common.config.TelegramProperties;
 import seraphim.dev.praprabot.event.GameEvent;
 import seraphim.dev.praprabot.telegram.InlineKeyboardButton;
 import seraphim.dev.praprabot.telegram.InlineKeyboardMarkup;
@@ -29,12 +27,12 @@ public class AdminCommandHandler {
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
 
     private final AdminService adminService;
-    private final TelegramProperties telegramProperties;
+    private final AdministratorService administratorService;
     private final TelegramApi api;
     private final GameProperties gameProperties;
 
     public boolean isAdmin(User user) {
-        return telegramProperties.isAdmin(user.getTelegramId());
+        return administratorService.isAdmin(user.getTelegramId());
     }
 
     public boolean handleCommand(User user, long chatId, String text) {

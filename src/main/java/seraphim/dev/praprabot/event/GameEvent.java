@@ -44,6 +44,9 @@ public class GameEvent {
     @Column(nullable = false, length = 64)
     private String timezone;
 
+    @Column(name = "cross_region_enabled", nullable = false)
+    private boolean crossRegionEnabled = true;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -57,6 +60,7 @@ public class GameEvent {
         event.registrationOpenAt = timeline.registrationOpenAt();
         event.timezone = timezone;
         event.status = status;
+        event.crossRegionEnabled = true;
         event.createdAt = now;
         event.updatedAt = now;
         return event;

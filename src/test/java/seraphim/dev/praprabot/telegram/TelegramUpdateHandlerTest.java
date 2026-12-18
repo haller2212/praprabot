@@ -104,7 +104,7 @@ class TelegramUpdateHandlerTest {
         handler.handle(messageUpdate(10L, 500L, 100L, "/start"));
 
         ArgumentCaptor<InlineKeyboardMarkup> captor = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
-        verify(api).sendMessage(eq(500L), contains("Тайная дружба"), captor.capture());
+        verify(api).sendMessage(eq(500L), contains("Молитвенные Друзья"), captor.capture());
         assertThat(callbacks(captor.getValue())).containsExactly("register");
         verify(processedUpdates).save(any(ProcessedUpdate.class));
     }
