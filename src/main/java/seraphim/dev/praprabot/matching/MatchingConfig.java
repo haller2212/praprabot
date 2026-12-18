@@ -10,4 +10,9 @@ public class MatchingConfig {
     public MatchingSolver matchingSolver() {
         return new MatchingSolver();
     }
+
+    @Bean
+    public PrayerMatchingSolver prayerMatchingSolver() {
+        return new PrayerMatchingSolver();
+    }
 }

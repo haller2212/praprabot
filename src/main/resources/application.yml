@@ -49,7 +49,16 @@ app:
     first-event-start: ${APP_GAME_FIRST_EVENT_START:}
     max-positive-preferences: ${APP_GAME_MAX_POSITIVE_PREFERENCES:3}
     max-negative-preferences: ${APP_GAME_MAX_NEGATIVE_PREFERENCES:3}
-    early-matching-enabled: ${APP_GAME_EARLY_MATCHING_ENABLED:false}
+  matching:
+    mutual-want: ${APP_MATCHING_MUTUAL_WANT:100}
+    one-sided-want: ${APP_MATCHING_ONE_SIDED_WANT:40}
+    mutual-avoid: ${APP_MATCHING_MUTUAL_AVOID:120}
+    one-sided-avoid: ${APP_MATCHING_ONE_SIDED_AVOID:60}
+    repeat-pair: ${APP_MATCHING_REPEAT_PAIR:80}
+    repeat-extra: ${APP_MATCHING_REPEAT_EXTRA:40}
+    newcomer-mixed: ${APP_MATCHING_NEWCOMER_MIXED:50}
+    waiting-priority: ${APP_MATCHING_WAITING_PRIORITY:60}
+    temporary-priority: ${APP_MATCHING_TEMPORARY_PRIORITY:80}
   telegram:
     enabled: ${TELEGRAM_ENABLED:false}
     bot-token: ${TELEGRAM_BOT_TOKEN:}

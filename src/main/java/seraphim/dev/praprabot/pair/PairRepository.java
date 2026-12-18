@@ -14,6 +14,8 @@ public interface PairRepository extends JpaRepository<Pair, Long> {
 
     List<Pair> findByEventIdOrderById(Long eventId);
 
+    List<Pair> findByStatusOrderById(PairStatus status);
+
     List<Pair> findByEventIdAndStatusIn(Long eventId, Collection<PairStatus> statuses);
 
     long countByEventIdAndStatus(Long eventId, PairStatus status);

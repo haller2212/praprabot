@@ -40,12 +40,6 @@ public class GameProperties {
     @Min(0)
     private int maxNegativePreferences = 3;
 
-    /**
-     * Разрешать первичный подбор сразу после получения предпочтений от всех участников,
-     * не дожидаясь конца первых 24 часов.
-     */
-    private boolean earlyMatchingEnabled = false;
-
     @PostConstruct
     void validate() {
         zoneId();
