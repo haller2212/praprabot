@@ -166,6 +166,20 @@ class AdminFeaturesIntegrationTest {
     }
 
     @Test
+    void reviewsAreVisibleOnlyToSuperAdmin() {
+        User author = users.save(new User(91_556L, "reviewer", "Review", "User", Instant.now()));
+        Report review = reports.submit(author, null, ReportType.REVIEW, "Спасибо за условие!");
+        reports.submit(author, null, ReportType.QUESTION, "Когда следующий старт?");
+
+        assertThat(reports.recentReports(false)).extracting(Report::getType)
+                .contains(ReportType.QUESTION)
+                .doesNotContain(ReportType.REVIEW);
+        assertThat(reports.recentReports(true)).flatExtracting(Report::getType)
+                .contains(ReportType.REVIEW);
+        assertThat(reports.recentReports(true)).extracting(Report::getId).contains(review.getId());
+    }
+
+    @Test
     void adminFindsAndEditsParticipant() {
         GameEvent event = createEvent();
         Participant participant = createParticipants(event, 1).getFirst();

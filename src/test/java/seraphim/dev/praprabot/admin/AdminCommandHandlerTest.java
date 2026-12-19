@@ -17,6 +17,7 @@ import seraphim.dev.praprabot.report.ReportService;
 import seraphim.dev.praprabot.telegram.InlineKeyboardMarkup;
 import seraphim.dev.praprabot.telegram.TelegramApi;
 import seraphim.dev.praprabot.user.User;
+import seraphim.dev.praprabot.user.UserRepository;
 
 import java.time.Instant;
 import java.util.List;
@@ -47,6 +48,8 @@ class AdminCommandHandlerTest {
     private ReportService reportService;
     @Mock
     private AuditService auditService;
+    @Mock
+    private UserRepository users;
 
     private AdminCommandHandler handler;
     private User admin;
@@ -57,7 +60,7 @@ class AdminCommandHandlerTest {
         GameProperties gameProperties = new GameProperties();
         gameProperties.setTimezone("UTC");
         handler = new AdminCommandHandler(adminService, administratorService, regionService,
-                reportService, auditService, api, gameProperties);
+                reportService, auditService, users, api, gameProperties);
         admin = user(1L, 100L, "admin");
         regular = user(2L, 200L, "regular");
     }

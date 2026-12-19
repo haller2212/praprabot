@@ -18,6 +18,7 @@ import seraphim.dev.praprabot.report.ReportStatus;
 import seraphim.dev.praprabot.telegram.InlineKeyboardButton;
 import seraphim.dev.praprabot.telegram.InlineKeyboardMarkup;
 import seraphim.dev.praprabot.telegram.TelegramApi;
+import seraphim.dev.praprabot.user.UserRepository;
 import seraphim.dev.praprabot.user.User;
 
 import java.time.format.DateTimeFormatter;
@@ -47,6 +48,7 @@ public class AdminCommandHandler {
     private final RegionService regionService;
     private final ReportService reportService;
     private final AuditService auditService;
+    private final UserRepository users;
     private final TelegramApi api;
     private final GameProperties gameProperties;
 
@@ -69,9 +71,11 @@ public class AdminCommandHandler {
         try {
             switch (command) {
                 case "/admin" -> send(chatId, "Админ-панель. Выбери действие:", adminKeyboard());
-                case "/reports" -> send(chatId, reportsText(), adminKeyboard());
+                case "/reports" -> send(chatId, reportsText(isSuperAdmin(user)), adminKeyboard());
                 case "/report_take" -> {
-                    Report report = reportService.markInProgress(parseId(args(text)), user);
+                    Report pending = requireReport(parseId(args(text)));
+                    requireReportAccess(pending, user);
+                    Report report = reportService.markInProgress(pending.getId(), user);
                     send(chatId, "Обращение #" + report.getId() + " взято в работу.", adminKeyboard());
                 }
                 case "/report_answer" -> {
@@ -80,14 +84,18 @@ public class AdminCommandHandler {
                     if (space <= 0) {
                         send(chatId, "Формат: /report_answer <id> <текст>");
                     } else {
+                        Report pending = requireReport(parseId(value.substring(0, space)));
+                        requireReportAccess(pending, user);
                         Report report = reportService.answer(
-                                parseId(value.substring(0, space)), user, value.substring(space + 1));
+                                pending.getId(), user, value.substring(space + 1));
                         send(chatId, "Ответ по обращению #" + report.getId() + " отправлен автору.",
                                 adminKeyboard());
                     }
                 }
                 case "/report_close" -> {
-                    Report report = reportService.close(parseId(args(text)), user);
+                    Report pending = requireReport(parseId(args(text)));
+                    requireReportAccess(pending, user);
+                    Report report = reportService.close(pending.getId(), user);
                     send(chatId, "Обращение #" + report.getId() + " закрыто.", adminKeyboard());
                 }
                 case "/admins" -> {
@@ -234,7 +242,7 @@ public class AdminCommandHandler {
             case "admin_pairs" -> reply(chatId, messageId, pairsText(), adminKeyboard());
             case "admin_stats" -> reply(chatId, messageId, statsText(), adminKeyboard());
             case "admin_events" -> reply(chatId, messageId, historyText(), adminKeyboard());
-            case "admin_reports" -> reply(chatId, messageId, reportsText(), adminKeyboard());
+            case "admin_reports" -> reply(chatId, messageId, reportsText(isSuperAdmin(user)), adminKeyboard());
             case "admin_audit" -> reply(chatId, messageId,
                     administratorService.isSuperAdmin(user.getTelegramId()) ? auditText()
                             : "Журнал доступен владельцу и суперадминистратору.", adminKeyboard());
@@ -260,18 +268,41 @@ public class AdminCommandHandler {
         return true;
     }
 
-    private String reportsText() {
-        List<Report> reports = reportService.recentReports();
+    private String reportsText(boolean includeReviews) {
+        List<Report> reports = reportService.recentReports(includeReviews);
         if (reports.isEmpty()) {
             return "Обращений нет.";
         }
         String lines = reports.stream()
                 .map(report -> "#" + report.getId() + " [" + report.getStatus() + "] "
                         + report.getType() + " — " + (report.getText().length() > 100
-                        ? report.getText().substring(0, 100) + "…" : report.getText()))
+                        ? report.getText().substring(0, 100) + "…" : report.getText())
+                        + " (автор: " + authorLabel(report) + ")")
                 .collect(Collectors.joining("\n"));
         return "Обращения (последние):\n\n" + lines
                 + "\n\n/report_take <id>\n/report_answer <id> <текст>\n/report_close <id>";
+    }
+
+    private String authorLabel(Report report) {
+        return users.findById(report.getAuthorUserId())
+                .map(author -> author.getUsername() != null && !author.getUsername().isBlank()
+                        ? "@" + author.getUsername() : String.valueOf(author.getTelegramId()))
+                .orElse("id " + report.getAuthorUserId());
+    }
+
+    private Report requireReport(long reportId) {
+        return reportService.find(reportId)
+                .orElseThrow(() -> new DomainException("Обращение #" + reportId + " не найдено."));
+    }
+
+    private void requireReportAccess(Report report, User user) {
+        if (report.getType() == seraphim.dev.praprabot.report.ReportType.REVIEW && !isSuperAdmin(user)) {
+            throw new DomainException("Отзывы доступны только владельцу и суперадминистратору.");
+        }
+    }
+
+    private boolean isSuperAdmin(User user) {
+        return administratorService.isSuperAdmin(user.getTelegramId());
     }
 
     private String adminsText() {

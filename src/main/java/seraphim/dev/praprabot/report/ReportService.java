@@ -46,12 +46,22 @@ public class ReportService {
                 .toList();
     }
 
+    /**
+     * Последние обращения. Отзывы (REVIEW) получает только владелец или
+     * суперадминистратор, поэтому для обычного администратора они исключаются.
+     */
     @Transactional(readOnly = true)
-    public List<Report> recentReports() {
+    public List<Report> recentReports(boolean includeReviews) {
         return reports.findAll().stream()
+                .filter(report -> includeReviews || report.getType() != ReportType.REVIEW)
                 .sorted((a, b) -> b.getCreatedAt().compareTo(a.getCreatedAt()))
                 .limit(20)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<Report> recentReports() {
+        return recentReports(true);
     }
 
     @Transactional(readOnly = true)
