@@ -20,6 +20,8 @@ import seraphim.dev.praprabot.confirmation.WithdrawalService;
 import seraphim.dev.praprabot.event.EventService;
 import seraphim.dev.praprabot.event.GameEvent;
 import seraphim.dev.praprabot.notification.MessageService;
+import seraphim.dev.praprabot.participant.DeletionOutcome;
+import seraphim.dev.praprabot.participant.DeletionService;
 import seraphim.dev.praprabot.participant.Participant;
 import seraphim.dev.praprabot.participant.ParticipantService;
 import seraphim.dev.praprabot.participant.ParticipantWizard;
@@ -67,6 +69,7 @@ public class TelegramUpdateHandler {
     private final PreferenceService preferences;
     private final ConfirmationService confirmations;
     private final WithdrawalService withdrawalService;
+    private final DeletionService deletionService;
     private final EventService events;
     private final PairViewService pairViews;
     private final MessageService messages;
@@ -227,6 +230,10 @@ public class TelegramUpdateHandler {
             onWithdrawRequest(user, chatId, messageId, parseId(parts, 1));
         } else if (data.startsWith("p_withdraw_confirm:")) {
             onWithdrawConfirm(user, chatId, parseId(parts, 1));
+        } else if (data.startsWith("p_delete:")) {
+            onDeleteRequest(user, chatId, messageId, parseId(parts, 1));
+        } else if (data.startsWith("p_delete_confirm:")) {
+            onDeleteConfirm(user, chatId, parseId(parts, 1));
         } else if (data.startsWith("p_prefs_pos:")) {
             onTogglePreference(user, chatId, messageId, parseId(parts, 1), parseId(parts, 2), true);
         } else if (data.startsWith("p_prefs_neg:")) {
@@ -385,6 +392,7 @@ public class TelegramUpdateHandler {
             }
         }
 
+        rows.add(row(button("button.delete_data", "p_delete:" + participant.getId())));
         rows.add(row(button("button.to_participants", "participants_list")));
         return InlineKeyboardMarkup.of(rows);
     }
@@ -502,6 +510,26 @@ public class TelegramUpdateHandler {
         Participant participant = requireOwned(user, participantId);
         withdrawalService.withdraw(participant);
         sendTextWithParticipantMenu(chatId, messages.get("bot.withdrawn", participant.fullName()), participant);
+    }
+
+    private void onDeleteRequest(User user, long chatId, Long messageId, long participantId) {
+        Participant participant = requireOwned(user, participantId);
+        InlineKeyboardMarkup keyboard = InlineKeyboardMarkup.of(List.of(
+                row(button("button.delete_confirm", "p_delete_confirm:" + participantId)),
+                row(button("button.delete_cancel", "p_menu:" + participantId))));
+        reply(chatId, messageId, messages.get("bot.delete_confirm", participant.fullName()), keyboard);
+    }
+
+    private void onDeleteConfirm(User user, long chatId, long participantId) {
+        Participant participant = requireOwned(user, participantId);
+        DeletionOutcome outcome = deletionService.requestSelfDeletion(participant, user);
+        if (outcome.deferred()) {
+            sendTextWithParticipantMenu(chatId,
+                    messages.get("bot.delete_deferred", participant.fullName(), format(outcome.dueAt())),
+                    participant);
+        } else {
+            sendMainMenu(user, chatId, messages.get("bot.delete_done"));
+        }
     }
 
     private void onMyPair(User user, long chatId, Long messageId, long participantId) {

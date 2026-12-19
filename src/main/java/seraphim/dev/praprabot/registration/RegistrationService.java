@@ -9,6 +9,7 @@ import seraphim.dev.praprabot.common.exception.RegistrationClosedException;
 import seraphim.dev.praprabot.event.EventService;
 import seraphim.dev.praprabot.event.GameEvent;
 import seraphim.dev.praprabot.participant.Participant;
+import seraphim.dev.praprabot.participant.ParticipantRepository;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -27,14 +28,23 @@ public class RegistrationService {
 
     private final EventService eventService;
     private final EventParticipantRepository participants;
+    private final ParticipantRepository participantRepository;
     private final Clock clock;
 
     @Transactional
     public RegistrationResult register(Participant participant) {
+        // регистрация на новое условие отменяет отложенное удаление
         requirePersisted(participant);
         Instant now = clock.instant();
         GameEvent event = eventService.findRegistrationOpenEvent()
                 .orElseThrow(RegistrationClosedException::new);
+        if (participant.hasDeletionRequest()) {
+            Participant managed = participantRepository.findById(participant.getId()).orElse(participant);
+            managed.cancelDeletionRequest(now);
+            participantRepository.save(managed);
+            participant = managed;
+            log.info("Отложенное удаление отменено регистрацией: participantId={}", participant.getId());
+        }
 
         Optional<EventParticipant> existing = participants.findByEventIdAndParticipantId(
                 event.getId(), participant.getId());

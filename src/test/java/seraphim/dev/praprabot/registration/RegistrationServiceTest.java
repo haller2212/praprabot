@@ -13,6 +13,7 @@ import seraphim.dev.praprabot.event.EventService;
 import seraphim.dev.praprabot.event.EventStatus;
 import seraphim.dev.praprabot.event.GameEvent;
 import seraphim.dev.praprabot.participant.Participant;
+import seraphim.dev.praprabot.participant.ParticipantRepository;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -40,6 +41,8 @@ class RegistrationServiceTest {
     private EventService eventService;
     @Mock
     private EventParticipantRepository participants;
+    @Mock
+    private ParticipantRepository participantRepository;
 
     private RegistrationService service;
     private GameEvent event;
@@ -47,7 +50,8 @@ class RegistrationServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new RegistrationService(eventService, participants, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new RegistrationService(eventService, participants, participantRepository,
+                Clock.fixed(NOW, ZoneOffset.UTC));
         event = event(10L, START);
         participant = participant(1L);
     }

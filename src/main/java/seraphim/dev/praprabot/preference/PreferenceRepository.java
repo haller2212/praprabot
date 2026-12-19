@@ -17,5 +17,10 @@ public interface PreferenceRepository extends JpaRepository<Preference, Long> {
     @Query("delete from Preference p where p.eventId = :eventId and p.participantId = :participantId")
     int deleteAllForParticipant(@Param("eventId") Long eventId, @Param("participantId") Long participantId);
 
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("delete from Preference p where p.participantId = :participantId "
+            + "or p.targetParticipantId = :participantId")
+    int deleteAllInvolving(@Param("participantId") Long participantId);
+
     long countByEventIdAndParticipantIdAndValue(Long eventId, Long participantId, PreferenceValue value);
 }

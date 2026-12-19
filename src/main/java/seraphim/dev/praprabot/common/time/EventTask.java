@@ -8,6 +8,7 @@ import java.time.Instant;
 public enum EventTask {
 
     REGISTRATION_OPENED,
+    MISSES_PROCESSED,
     LISTS_OPENED,
     FIRST_MATCHING,
     SECOND_MATCHING,
@@ -25,6 +26,7 @@ public enum EventTask {
     public Instant dueAt(EventTimeline timeline) {
         return switch (this) {
             case REGISTRATION_OPENED -> timeline.registrationOpenAt();
+            case MISSES_PROCESSED -> timeline.startAt();
             case LISTS_OPENED -> timeline.registrationCloseAt();
             case FIRST_MATCHING -> timeline.firstMatchingAt();
             case SECOND_MATCHING -> timeline.secondMatchingAt();

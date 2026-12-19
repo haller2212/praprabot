@@ -3,6 +3,7 @@ package seraphim.dev.praprabot.event;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import seraphim.dev.praprabot.participant.DeletionService;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -22,6 +23,7 @@ public class EventLifecycleService {
 
     private final EventRepository events;
     private final EventLifecycleProcessor processor;
+    private final DeletionService deletionService;
     private final Clock clock;
 
     public void processDueEvents() {
@@ -34,5 +36,6 @@ public class EventLifecycleService {
                 log.error("Ошибка обработки события eventId={}", event.getId(), e);
             }
         }
+        deletionService.processDueDeletions(now);
     }
 }

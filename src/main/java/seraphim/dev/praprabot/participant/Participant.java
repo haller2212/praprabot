@@ -131,6 +131,42 @@ public class Participant {
         this.updatedAt = now;
     }
 
+    public boolean hasDeletionRequest() {
+        return deletionRequestedAt != null;
+    }
+
+    public void requestDeletion(Instant now, Instant dueAt) {
+        this.deletionRequestedAt = now;
+        this.deletionDueAt = dueAt;
+        this.updatedAt = now;
+    }
+
+    public void cancelDeletionRequest(Instant now) {
+        this.deletionRequestedAt = null;
+        this.deletionDueAt = null;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Обезличивает карточку участника. История пар, регистраций, обращений и
+     * аудита сохраняется в техническом/обезличенном виде для целостности данных.
+     */
+    public void anonymize(Instant now) {
+        this.lastName = "Удалённый";
+        this.firstName = "участник";
+        this.middleName = null;
+        this.contact = "—";
+        this.distinguishingNote = null;
+        this.crossRegionConsent = false;
+        this.telegramAccount = null;
+        this.waitingPriority = 0;
+        this.missedConditions = 0;
+        this.deletionRequestedAt = null;
+        this.deletionDueAt = null;
+        this.deletedAt = now;
+        this.updatedAt = now;
+    }
+
     public void increaseMissedConditions(Instant now) {
         this.missedConditions++;
         this.updatedAt = now;

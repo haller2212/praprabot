@@ -18,6 +18,7 @@ import seraphim.dev.praprabot.event.EventService;
 import seraphim.dev.praprabot.event.EventStatus;
 import seraphim.dev.praprabot.event.GameEvent;
 import seraphim.dev.praprabot.notification.MessageService;
+import seraphim.dev.praprabot.participant.DeletionService;
 import seraphim.dev.praprabot.participant.Participant;
 import seraphim.dev.praprabot.participant.ParticipantService;
 import seraphim.dev.praprabot.participant.ParticipantWizard;
@@ -70,6 +71,8 @@ class TelegramUpdateHandlerTest {
     @Mock
     private WithdrawalService withdrawalService;
     @Mock
+    private DeletionService deletionService;
+    @Mock
     private EventService events;
     @Mock
     private PairViewService pairViews;
@@ -94,8 +97,8 @@ class TelegramUpdateHandlerTest {
         MessageService messages = new MessageService(source);
 
         handler = new TelegramUpdateHandler(users, participantService, wizard, reportFlow, registration,
-                preferences, confirmations, withdrawalService, events, pairViews, messages, adminCommands,
-                api, processedUpdates, gameProperties, Clock.fixed(NOW, ZoneOffset.UTC));
+                preferences, confirmations, withdrawalService, deletionService, events, pairViews, messages,
+                adminCommands, api, processedUpdates, gameProperties, Clock.fixed(NOW, ZoneOffset.UTC));
 
         user = new User(100L, "alice", "Alice", null, NOW);
         ReflectionTestUtils.setField(user, "id", 1L);
@@ -142,7 +145,7 @@ class TelegramUpdateHandlerTest {
 
         ArgumentCaptor<InlineKeyboardMarkup> captor = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
         verify(api).editMessageText(eq(500L), eq(1L), contains("Иванова"), captor.capture());
-        assertThat(callbacks(captor.getValue())).containsExactly("p_register:10", "participants_list");
+        assertThat(callbacks(captor.getValue())).containsExactly("p_register:10", "p_delete:10", "participants_list");
     }
 
     @Test
@@ -193,7 +196,7 @@ class TelegramUpdateHandlerTest {
         ArgumentCaptor<InlineKeyboardMarkup> captor = ArgumentCaptor.forClass(InlineKeyboardMarkup.class);
         verify(api).editMessageText(eq(500L), eq(1L), anyString(), captor.capture());
         assertThat(callbacks(captor.getValue()))
-                .containsExactly("p_prefs:10", "p_withdraw:10", "participants_list");
+                .containsExactly("p_prefs:10", "p_withdraw:10", "p_delete:10", "participants_list");
     }
 
     @Test

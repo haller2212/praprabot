@@ -12,6 +12,7 @@ import seraphim.dev.praprabot.confirmation.ConfirmationService;
 import seraphim.dev.praprabot.listing.ListService;
 import seraphim.dev.praprabot.matching.PairingService;
 import seraphim.dev.praprabot.notification.NotificationService;
+import seraphim.dev.praprabot.participant.DeletionService;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -33,6 +34,7 @@ public class EventLifecycleProcessor {
     private final ConfirmationService confirmationService;
     private final NotificationService notificationService;
     private final ListService listService;
+    private final DeletionService deletionService;
     private final Clock clock;
 
     @Transactional
@@ -44,9 +46,14 @@ public class EventLifecycleProcessor {
             return;
         }
         EventTimeline timeline = event.timeline();
+        deletionService.processDueDeletions(now);
 
         if (due(eventId, EventTask.REGISTRATION_OPENED, timeline, now)) {
             record(eventId, EventTask.REGISTRATION_OPENED, now);
+        }
+        if (due(eventId, EventTask.MISSES_PROCESSED, timeline, now)) {
+            deletionService.processMisses(event, now);
+            record(eventId, EventTask.MISSES_PROCESSED, now);
         }
         if (due(eventId, EventTask.LISTS_OPENED, timeline, now)) {
             listService.createVersion(event, "INITIAL");
