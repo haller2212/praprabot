@@ -4,7 +4,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 import seraphim.dev.praprabot.admin.AdminCommandHandler;
 import seraphim.dev.praprabot.common.config.GameProperties;
 import seraphim.dev.praprabot.common.exception.DomainException;
@@ -67,7 +66,6 @@ public class TelegramUpdateHandler {
     private final GameProperties gameProperties;
     private final Clock clock;
 
-    @Transactional
     public void handle(TelegramUpdate update) {
         if (processedUpdates.existsByUpdateId(update.updateId())) {
             return;
