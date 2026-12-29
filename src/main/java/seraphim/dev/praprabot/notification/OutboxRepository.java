@@ -26,8 +26,8 @@ public interface OutboxRepository extends JpaRepository<OutboxMessage, Long> {
                 WHERE (status = 'PENDING' AND next_attempt_at <= :now)
                    OR (status = 'PROCESSING' AND lease_until <= :now)
                 ORDER BY id
-                FOR UPDATE SKIP LOCKED
                 LIMIT :batchSize
+                FOR UPDATE SKIP LOCKED
             )
             UPDATE outbox_messages AS message
             SET status = 'PROCESSING',
