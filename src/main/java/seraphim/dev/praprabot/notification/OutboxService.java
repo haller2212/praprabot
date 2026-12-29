@@ -57,6 +57,7 @@ public class OutboxService {
         return true;
     }
 
+    @Transactional
     public boolean enqueue(long chatId, String messageType, String text, String dedupKey) {
         return enqueue(chatId, messageType, text, null, dedupKey);
     }
