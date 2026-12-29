@@ -18,5 +18,5 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - name: Unit tests and build
-        run: ./mvnw -B verify
+      - name: Unit tests, integration tests and build
+        run: ./mvnw -B verify -Pintegration
