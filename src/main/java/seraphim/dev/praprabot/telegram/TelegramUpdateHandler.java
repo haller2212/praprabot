@@ -80,9 +80,6 @@ public class TelegramUpdateHandler {
         } catch (DomainException e) {
             log.info("Доменная ошибка update_id={}: {}", update.updateId(), e.getMessage());
             sendTextSafe(chatId, e.getMessage());
-        } catch (RuntimeException e) {
-            log.error("Ошибка обработки update_id={}", update.updateId(), e);
-            sendTextSafe(chatId, messages.get("bot.error"));
         }
         processedUpdates.save(new ProcessedUpdate(update.updateId(), clock.instant()));
     }
@@ -132,9 +129,6 @@ public class TelegramUpdateHandler {
         } catch (DomainException e) {
             log.info("Доменная ошибка callback data={}: {}", data, e.getMessage());
             answerCallback(callback.id(), shorten(e.getMessage(), 190));
-        } catch (RuntimeException e) {
-            log.error("Ошибка обработки callback data={}", data, e);
-            answerCallback(callback.id(), messages.get("bot.error"));
         }
     }
 
