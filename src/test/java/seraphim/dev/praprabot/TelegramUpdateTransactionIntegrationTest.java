@@ -70,6 +70,6 @@ class TelegramUpdateTransactionIntegrationTest {
 
         assertThat(processedUpdates.existsByUpdateId(updateId)).isTrue();
         verify(api).answerCallbackQuery("callback-" + updateId,
-                "Регистрация на событие закрыта.");
+                "Регистрация на событие закрыта");
     }
 }
