@@ -86,12 +86,17 @@ public class OutboxService {
             OutboxPayload payload = parsePayload(message.getPayload());
             try {
                 sender.sendMessage(message.getTelegramChatId(), payload.text(), payload.keyboard());
-                markSent(message.getId());
-                sent++;
             } catch (RuntimeException e) {
-                markFailed(message.getId(), message.getAttempts(), now, e);
+                markFailed(message.getId(), message.getAttempts(), clock.instant(), e);
                 failed++;
+                continue;
             }
+
+            // Ошибка фиксации SENT — это ошибка БД, а не ошибка Telegram.
+            // Не следует записывать её как неудачную отправку: Telegram уже мог
+            // принять сообщение, поэтому такой retry способен создать дубликат.
+            markSent(message.getId());
+            sent++;
         }
         return new OutboxDispatchResult(sent, failed, 0);
     }
