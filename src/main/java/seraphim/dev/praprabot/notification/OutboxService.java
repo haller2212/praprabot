@@ -5,10 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 import seraphim.dev.praprabot.common.config.SchedulerProperties;
 import seraphim.dev.praprabot.common.config.TelegramProperties;
 import seraphim.dev.praprabot.telegram.InlineKeyboardMarkup;
@@ -18,43 +16,44 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
-/**
- * Надёжная отправка уведомлений через outbox: сообщение сначала фиксируется в
- * БД, затем отправляется. Неудачи ретраятся с экспоненциальной задержкой,
- * исчерпав лимит — помечаются FAILED.
- */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class OutboxService {
 
     private static final Duration MAX_RETRY_DELAY = Duration.ofHours(1);
+    private static final Duration CLAIM_LEASE = Duration.ofMinutes(2);
 
     private final OutboxRepository outbox;
     private final TelegramProperties telegramProperties;
     private final SchedulerProperties schedulerProperties;
     private final Clock clock;
     private final ObjectProvider<TelegramSender> senderProvider;
-    private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
 
     /**
-     * Добавляет сообщение в очередь. Повтор с тем же dedupKey игнорируется.
+     * FAILED можно повторно поставить тем же dedupKey. Активные и уже отправленные
+     * записи остаются дедуплицированными.
      */
     @Transactional
     public boolean enqueue(long chatId, String messageType, String text,
                            InlineKeyboardMarkup keyboard, String dedupKey) {
-        if (dedupKey != null && outbox.existsByDedupKey(dedupKey)) {
-            return false;
+        String payload = serializePayload(text, keyboard);
+        Instant now = clock.instant();
+
+        if (dedupKey != null) {
+            var existing = outbox.findByDedupKeyForUpdate(dedupKey);
+            if (existing.isPresent()) {
+                OutboxMessage message = existing.get();
+                if (message.getStatus() != OutboxStatus.FAILED) return false;
+                message.requeue(chatId, messageType, payload, now);
+                return true;
+            }
         }
-        String payload;
-        try {
-            payload = objectMapper.writeValueAsString(new OutboxPayload(text, keyboard));
-        } catch (JsonProcessingException e) {
-            throw new IllegalArgumentException("Не удалось сериализовать уведомление", e);
-        }
-        outbox.save(OutboxMessage.pending(chatId, messageType, payload, dedupKey, clock.instant()));
+
+        outbox.save(OutboxMessage.pending(chatId, messageType, payload, dedupKey, now));
         return true;
     }
 
@@ -62,14 +61,8 @@ public class OutboxService {
         return enqueue(chatId, messageType, text, null, dedupKey);
     }
 
-    /**
-     * Отправляет готовые сообщения. Внешний вызов Telegram выполняется вне
-     * транзакции БД; результат каждой отправки фиксируется отдельно.
-     */
     public OutboxDispatchResult dispatchDue() {
-        if (!telegramProperties.isEnabled()) {
-            return new OutboxDispatchResult(0, 0, 0);
-        }
+        if (!telegramProperties.isEnabled()) return new OutboxDispatchResult(0, 0, 0);
         TelegramSender sender = senderProvider.getIfAvailable();
         if (sender == null) {
             log.debug("Telegram включён, но отправитель ещё не сконфигурирован");
@@ -77,62 +70,59 @@ public class OutboxService {
         }
 
         Instant now = clock.instant();
-        List<OutboxMessage> ready = outbox.findReady(
-                OutboxStatus.PENDING, now, PageRequest.of(0, schedulerProperties.getOutboxBatchSize()));
+        String claimToken = UUID.randomUUID().toString();
+        outbox.claimDue(now, now.plus(CLAIM_LEASE), claimToken,
+                schedulerProperties.getOutboxBatchSize());
+        List<OutboxMessage> claimed = outbox.findAllByClaimTokenOrderById(claimToken);
 
         int sent = 0;
         int failed = 0;
-        for (OutboxMessage message : ready) {
+        for (OutboxMessage message : claimed) {
             OutboxPayload payload = parsePayload(message.getPayload());
             try {
                 sender.sendMessage(message.getTelegramChatId(), payload.text(), payload.keyboard());
             } catch (RuntimeException e) {
-                markFailed(message.getId(), message.getAttempts(), clock.instant(), e);
-                failed++;
+                String error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                int updated = outbox.markFailedIfClaimed(message.getId(), claimToken, truncate(error, 2000),
+                        nextAttemptAt(clock.instant(), message.getAttempts()),
+                        schedulerProperties.getOutboxMaxAttempts());
+                if (updated == 1) failed++;
+                log.warn("Отправка outbox id={} не удалась (попытка {}): {}",
+                        message.getId(), message.getAttempts() + 1, error);
                 continue;
             }
 
-            // Ошибка фиксации SENT — это ошибка БД, а не ошибка Telegram.
-            // Не следует записывать её как неудачную отправку: Telegram уже мог
-            // принять сообщение, поэтому такой retry способен создать дубликат.
-            markSent(message.getId());
-            sent++;
+            // Сбой БД не трактуем как ошибку Telegram: запрос уже мог быть принят API.
+            if (outbox.markSentIfClaimed(message.getId(), claimToken, clock.instant()) == 1) sent++;
         }
         return new OutboxDispatchResult(sent, failed, 0);
+    }
+
+    private String serializePayload(String text, InlineKeyboardMarkup keyboard) {
+        try {
+            return objectMapper.writeValueAsString(new OutboxPayload(text, keyboard));
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("Не удалось сериализовать уведомление", e);
+        }
     }
 
     private OutboxPayload parsePayload(String raw) {
         try {
             OutboxPayload payload = objectMapper.readValue(raw, OutboxPayload.class);
-            if (payload.text() == null) {
-                return new OutboxPayload(raw, null);
-            }
-            return payload;
+            return payload.text() == null ? new OutboxPayload(raw, null) : payload;
         } catch (JsonProcessingException e) {
             return new OutboxPayload(raw, null);
         }
     }
 
-    private void markSent(long messageId) {
-        transactionTemplate.executeWithoutResult(status ->
-                outbox.findById(messageId).ifPresent(message -> message.markSent(clock.instant())));
-    }
-
-    private void markFailed(long messageId, int attempts, Instant now, RuntimeException error) {
-        Instant nextAttemptAt = nextAttemptAt(now, attempts);
-        transactionTemplate.executeWithoutResult(status ->
-                outbox.findById(messageId).ifPresent(message -> message.markAttemptFailed(
-                        error.getMessage(), nextAttemptAt, schedulerProperties.getOutboxMaxAttempts())));
-        log.warn("Отправка outbox id={} не удалась (попытка {}): {}",
-                messageId, attempts + 1, error.getMessage());
-    }
-
     private Instant nextAttemptAt(Instant now, int attempts) {
         long multiplier = 1L << Math.min(attempts, 10);
         Duration delay = schedulerProperties.getOutboxRetryDelay().multipliedBy(multiplier);
-        if (delay.compareTo(MAX_RETRY_DELAY) > 0) {
-            delay = MAX_RETRY_DELAY;
-        }
+        if (delay.compareTo(MAX_RETRY_DELAY) > 0) delay = MAX_RETRY_DELAY;
         return now.plus(delay);
+    }
+
+    private String truncate(String value, int maxLength) {
+        return value.length() <= maxLength ? value : value.substring(0, maxLength);
     }
 }

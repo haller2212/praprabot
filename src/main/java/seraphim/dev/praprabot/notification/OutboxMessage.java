@@ -16,10 +16,6 @@ import lombok.Setter;
 import java.time.Instant;
 import java.util.Objects;
 
-/**
- * Надёжная отправка уведомлений: сначала задача сохраняется в БД, затем
- * выполняется отправка, результат фиксируется. Переживает перезапуск.
- */
 @Entity
 @Table(name = "outbox_messages",
         uniqueConstraints = @UniqueConstraint(name = "uq_outbox_dedup_key", columnNames = "dedup_key"))
@@ -63,6 +59,12 @@ public class OutboxMessage {
     @Column(name = "sent_at")
     private Instant sentAt;
 
+    @Column(name = "claim_token", length = 36)
+    private String claimToken;
+
+    @Column(name = "lease_until")
+    private Instant leaseUntil;
+
     public static OutboxMessage pending(long telegramChatId, String messageType, String payload,
                                         String dedupKey, Instant now) {
         OutboxMessage message = new OutboxMessage();
@@ -77,36 +79,46 @@ public class OutboxMessage {
         return message;
     }
 
+    public void requeue(long telegramChatId, String messageType, String payload, Instant now) {
+        this.telegramChatId = telegramChatId;
+        this.messageType = messageType;
+        this.payload = payload;
+        this.status = OutboxStatus.PENDING;
+        this.attempts = 0;
+        this.nextAttemptAt = now;
+        this.lastError = null;
+        this.sentAt = null;
+        this.claimToken = null;
+        this.leaseUntil = null;
+        this.createdAt = now;
+    }
+
     public void markSent(Instant now) {
         this.status = OutboxStatus.SENT;
         this.sentAt = now;
         this.lastError = null;
         this.nextAttemptAt = now;
+        this.claimToken = null;
+        this.leaseUntil = null;
     }
 
-    /**
-     * Фиксирует неудачную попытку. Исчерпав лимит, сообщение переходит в FAILED
-     * и больше не отправляется автоматически.
-     */
     public void markAttemptFailed(String error, Instant nextAttemptAt, int maxAttempts) {
         this.attempts++;
         this.lastError = truncate(error, 2000);
         this.nextAttemptAt = nextAttemptAt;
         this.status = this.attempts >= maxAttempts ? OutboxStatus.FAILED : OutboxStatus.PENDING;
+        this.claimToken = null;
+        this.leaseUntil = null;
     }
 
     private static String truncate(String value, int maxLength) {
-        if (value == null || value.length() <= maxLength) {
-            return value;
-        }
+        if (value == null || value.length() <= maxLength) return value;
         return value.substring(0, maxLength);
     }
 
     @Override
     public boolean equals(Object other) {
-        if (this == other) {
-            return true;
-        }
+        if (this == other) return true;
         return other instanceof OutboxMessage message && id != null && Objects.equals(id, message.id);
     }
 

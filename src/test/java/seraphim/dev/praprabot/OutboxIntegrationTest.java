@@ -10,7 +10,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.TestPropertySource;
-import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -32,7 +31,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest
 @Testcontainers(disabledWithoutDocker = true)
-@Transactional
 @Import(OutboxIntegrationTest.FakeSenderConfig.class)
 @TestPropertySource(properties = {
         "app.game.first-event-start=2030-01-01T00:00:00Z",
@@ -61,6 +59,7 @@ class OutboxIntegrationTest {
 
     @BeforeEach
     void resetSender() {
+        outboxRepository.deleteAll();
         sender.reset();
     }
 
@@ -110,6 +109,68 @@ class OutboxIntegrationTest {
         OutboxMessage failed = outboxRepository.findById(message.getId()).orElseThrow();
         assertThat(failed.getStatus()).isEqualTo(OutboxStatus.FAILED);
         assertThat(failed.getAttempts()).isEqualTo(2);
+    }
+
+    @Test
+    void requeuesFailedMessageWithSameDedupKeyAndResetsAttempts() {
+        outboxService.enqueue(102L, "TEST", "boom", "dedup-retry");
+        sender.failNext();
+        outboxService.dispatchDue();
+        OutboxMessage message = outboxRepository.findAll().getFirst();
+        message.setNextAttemptAt(Instant.now().minusSeconds(1));
+        outboxRepository.saveAndFlush(message);
+        sender.failNext();
+        outboxService.dispatchDue();
+
+        assertThat(outboxRepository.findById(message.getId()).orElseThrow().getStatus())
+                .isEqualTo(OutboxStatus.FAILED);
+        assertThat(outboxService.enqueue(102L, "TEST", "recovered", "dedup-retry")).isTrue();
+        OutboxMessage requeued = outboxRepository.findById(message.getId()).orElseThrow();
+        assertThat(requeued.getStatus()).isEqualTo(OutboxStatus.PENDING);
+        assertThat(requeued.getAttempts()).isZero();
+        assertThat(requeued.getLastError()).isNull();
+        assertThat(requeued.getPayload()).contains("recovered");
+        assertThat(outboxService.enqueue(102L, "TEST", "duplicate", "dedup-retry")).isFalse();
+    }
+
+    @Test
+    void expiredProcessingLeaseCanBeClaimedAgain() {
+        outboxService.enqueue(103L, "TEST", "lease", "dedup-lease");
+        Instant now = Instant.now();
+        List<Long> first = outboxRepository.claimDue(now, now.plusSeconds(60), "first-claim", 10);
+        assertThat(first).hasSize(1);
+        OutboxMessage processing = outboxRepository.findById(first.getFirst()).orElseThrow();
+        assertThat(processing.getStatus()).isEqualTo(OutboxStatus.PROCESSING);
+
+        List<Long> recovered = outboxRepository.claimDue(now.plusSeconds(61), now.plusSeconds(121),
+                "second-claim", 10);
+        assertThat(recovered).containsExactly(processing.getId());
+        assertThat(outboxRepository.findById(processing.getId()).orElseThrow().getClaimToken())
+                .isEqualTo("second-claim");
+    }
+
+    @Test
+    void concurrentClaimsNeverReturnTheSameMessage() throws Exception {
+        outboxService.enqueue(104L, "TEST", "one", "dedup-concurrent-1");
+        outboxService.enqueue(105L, "TEST", "two", "dedup-concurrent-2");
+        Instant now = Instant.now();
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<List<Long>> first = executor.submit(() -> {
+                start.await();
+                return outboxRepository.claimDue(now, now.plusSeconds(60), "claim-a", 1);
+            });
+            Future<List<Long>> second = executor.submit(() -> {
+                start.await();
+                return outboxRepository.claimDue(now, now.plusSeconds(60), "claim-b", 1);
+            });
+            start.countDown();
+            List<Long> firstIds = first.get();
+            List<Long> secondIds = second.get();
+            assertThat(firstIds).hasSize(1);
+            assertThat(secondIds).hasSize(1);
+            assertThat(secondIds.getFirst()).isNotEqualTo(firstIds.getFirst());
+        }
     }
 
     @TestConfiguration(proxyBeanMethods = false)
