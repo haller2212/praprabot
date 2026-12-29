@@ -6,13 +6,14 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import seraphim.dev.praprabot.common.config.TelegramProperties;
-import seraphim.dev.praprabot.notification.OutboxService;
 
 import java.util.List;
 
 /**
  * Long polling getUpdates. Смещение хранится в памяти, а после рестарта
  * восстанавливается по максимальному update_id из processed_updates.
+ * Отправкой outbox занимается GameScheduler — в приложении должна быть
+ * только одна точка запуска dispatchDue().
  */
 @Component
 @ConditionalOnProperty(name = {"app.telegram.enabled", "app.telegram.polling-enabled"},
@@ -25,7 +26,6 @@ public class TelegramPoller {
     private final TelegramUpdateHandler handler;
     private final ProcessedUpdateRepository processedUpdates;
     private final TelegramProperties properties;
-    private final OutboxService outboxService;
 
     private long offset = -1;
 
@@ -50,6 +50,5 @@ public class TelegramPoller {
             handler.handle(update);
             offset = Math.max(offset, update.updateId() + 1);
         }
-        outboxService.dispatchDue();
     }
 }
