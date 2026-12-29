@@ -28,6 +28,12 @@ public class NotificationService {
             ParticipantStatus.MATCHED,
             ParticipantStatus.CONFIRMED);
 
+    private static final List<ParticipantStatus> CANCELLATION_RECIPIENTS = List.of(
+            ParticipantStatus.REGISTERED,
+            ParticipantStatus.MATCHED,
+            ParticipantStatus.CONFIRMED,
+            ParticipantStatus.WITHOUT_PAIR);
+
     private final OutboxService outbox;
     private final MessageService messages;
     private final TelegramProperties telegramProperties;
@@ -103,14 +109,15 @@ public class NotificationService {
     }
 
     /**
-     * Уведомление об аварийной отмене события.
+     * Уведомление об аварийной отмене события. Участники, оставшиеся без пары,
+     * тоже должны получить сообщение об отмене.
      */
     public void eventCancelled(GameEvent event) {
         if (!telegramProperties.isEnabled()) {
             return;
         }
         List<EventParticipant> active = participants.findWithUserByEventIdAndStatusIn(
-                event.getId(), EVENT_PARTICIPANTS);
+                event.getId(), CANCELLATION_RECIPIENTS);
         for (EventParticipant participant : active) {
             User user = participant.getUser();
             outbox.enqueue(user.getTelegramId(), "EVENT_CANCELLED",

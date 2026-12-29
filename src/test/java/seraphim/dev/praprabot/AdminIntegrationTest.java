@@ -21,14 +21,15 @@ import seraphim.dev.praprabot.matching.PairingService;
 import seraphim.dev.praprabot.pair.DissolutionReason;
 import seraphim.dev.praprabot.pair.Pair;
 import seraphim.dev.praprabot.pair.PairRepository;
+import seraphim.dev.praprabot.pair.PairStatus;
 import seraphim.dev.praprabot.registration.EventParticipant;
 import seraphim.dev.praprabot.registration.EventParticipantRepository;
+import seraphim.dev.praprabot.registration.ParticipantStatus;
 import seraphim.dev.praprabot.user.User;
 import seraphim.dev.praprabot.user.UserRepository;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -92,19 +93,43 @@ class AdminIntegrationTest {
     }
 
     @Test
-    void emergencyCancellationDissolvesPairsAndCancelsEvent() {
+    void emergencyCancellationDissolvesPairsAndCancelsAllParticipants() {
         GameEvent event = createEvent();
-        createParticipants(event, 2);
-        Pair pair = pairingService.runPrimaryMatching(event.getId()).createdPairs().getFirst();
+        createParticipants(event, 7);
+        List<Pair> createdPairs = pairingService.runPrimaryMatching(event.getId()).createdPairs();
+        assertThat(createdPairs).hasSize(3);
+
+        Instant now = Instant.now();
+        Pair confirmedPair = createdPairs.getFirst();
+        confirmedPair.confirm(now);
+        participants.findByEventIdAndUserId(event.getId(), confirmedPair.getUser1Id())
+                .orElseThrow().markConfirmed(now);
+        participants.findByEventIdAndUserId(event.getId(), confirmedPair.getUser2Id())
+                .orElseThrow().markConfirmed(now);
+
+        Pair thirdPair = createdPairs.get(2);
+        participants.findByEventIdAndUserId(event.getId(), thirdPair.getUser1Id())
+                .orElseThrow().markWithoutPair(now);
 
         GameEvent cancelled = adminService.cancelCurrentEvent();
 
         assertThat(cancelled.getId()).isEqualTo(event.getId());
         assertThat(events.findById(event.getId()).orElseThrow().getStatus())
                 .isEqualTo(EventStatus.CANCELLED);
-        Pair reloaded = pairs.findById(pair.getId()).orElseThrow();
-        assertThat(reloaded.getStatus()).isEqualTo(seraphim.dev.praprabot.pair.PairStatus.DISSOLVED);
-        assertThat(reloaded.getDissolutionReason()).isEqualTo(DissolutionReason.EVENT_CANCELLED);
+
+        List<EventParticipant> eventParticipants = participants.findByEventIdAndStatusIn(
+                event.getId(), List.of(ParticipantStatus.values()));
+        assertThat(eventParticipants).hasSize(7);
+        assertThat(eventParticipants).extracting(EventParticipant::getStatus)
+                .containsOnly(ParticipantStatus.CANCELLED);
+        assertThat(eventParticipants).allMatch(participant -> !participant.isPriority());
+        assertThat(eventParticipants).allMatch(participant -> participant.getPrioritySource() == null);
+
+        List<Pair> eventPairs = pairs.findByEventIdOrderById(event.getId());
+        assertThat(eventPairs).hasSize(3);
+        assertThat(eventPairs).extracting(Pair::getStatus).containsOnly(PairStatus.DISSOLVED);
+        assertThat(eventPairs).extracting(Pair::getDissolutionReason)
+                .containsOnly(DissolutionReason.EVENT_CANCELLED);
     }
 
     private GameEvent createEvent() {
