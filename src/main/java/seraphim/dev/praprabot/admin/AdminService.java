@@ -37,6 +37,12 @@ import java.util.stream.Collectors;
 @Slf4j
 public class AdminService {
 
+    private static final List<ParticipantStatus> ACTIVE_PARTICIPANT_STATUSES = List.of(
+            ParticipantStatus.REGISTERED,
+            ParticipantStatus.MATCHED,
+            ParticipantStatus.CONFIRMED,
+            ParticipantStatus.WITHOUT_PAIR);
+
     private final EventService eventService;
     private final EventRepository events;
     private final EventParticipantRepository participants;
@@ -95,22 +101,40 @@ public class AdminService {
     }
 
     /**
-     * Аварийная отмена события: парам проставляется EVENT_CANCELLED, участники
-     * получают уведомление. История сохраняется.
+     * Аварийная отмена события: уведомляет участников, распускает активные пары
+     * и переводит всех участников в CANCELLED. История пар сохраняется.
      */
     @Transactional
     public GameEvent cancelCurrentEvent() {
-        GameEvent event = eventService.findCurrentEvent()
+        GameEvent candidate = eventService.findCurrentEvent()
                 .or(() -> eventService.findRegistrationOpenEvent())
                 .orElseThrow(EventNotActiveException::new);
+
+        // Тот же порядок блокировок, что и в операциях подтверждения/отказа:
+        // сначала строка события, затем связанные с ним данные.
+        GameEvent event = events.findByIdForUpdate(candidate.getId())
+                .orElseThrow(EventNotActiveException::new);
+        if (event.isCancelled()) {
+            throw new EventNotActiveException();
+        }
+
         Instant now = clock.instant();
-        event.cancel(now);
+
+        // Уведомления формируются до смены статусов участников, поскольку
+        // NotificationService выбирает получателей по активным статусам.
+        notifications.eventCancelled(event);
 
         for (Pair pair : pairs.findByEventIdAndStatusIn(
                 event.getId(), List.of(PairStatus.PENDING, PairStatus.CONFIRMED))) {
             pair.dissolve(DissolutionReason.EVENT_CANCELLED, now);
         }
-        notifications.eventCancelled(event);
+
+        for (EventParticipant participant : participants.findByEventIdAndStatusIn(
+                event.getId(), ACTIVE_PARTICIPANT_STATUSES)) {
+            participant.cancel(now);
+        }
+
+        event.cancel(now);
         log.warn("Событие отменено администратором: eventId={}", event.getId());
         return event;
     }
