@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import seraphim.dev.praprabot.admin.AdminCommandHandler;
 import seraphim.dev.praprabot.common.config.GameProperties;
 import seraphim.dev.praprabot.common.exception.DomainException;
@@ -66,6 +67,7 @@ public class TelegramUpdateHandler {
     private final GameProperties gameProperties;
     private final Clock clock;
 
+    @Transactional
     public void handle(TelegramUpdate update) {
         if (processedUpdates.existsByUpdateId(update.updateId())) {
             return;
@@ -80,9 +82,6 @@ public class TelegramUpdateHandler {
         } catch (DomainException e) {
             log.info("Доменная ошибка update_id={}: {}", update.updateId(), e.getMessage());
             sendTextSafe(chatId, e.getMessage());
-        } catch (RuntimeException e) {
-            log.error("Ошибка обработки update_id={}", update.updateId(), e);
-            sendTextSafe(chatId, messages.get("bot.error"));
         }
         processedUpdates.save(new ProcessedUpdate(update.updateId(), clock.instant()));
     }
@@ -132,9 +131,6 @@ public class TelegramUpdateHandler {
         } catch (DomainException e) {
             log.info("Доменная ошибка callback data={}: {}", data, e.getMessage());
             answerCallback(callback.id(), shorten(e.getMessage(), 190));
-        } catch (RuntimeException e) {
-            log.error("Ошибка обработки callback data={}", data, e);
-            answerCallback(callback.id(), messages.get("bot.error"));
         }
     }
 

@@ -10,6 +10,7 @@ import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.test.util.ReflectionTestUtils;
 import seraphim.dev.praprabot.admin.AdminCommandHandler;
 import seraphim.dev.praprabot.common.config.GameProperties;
+import seraphim.dev.praprabot.common.exception.NotRegisteredException;
 import seraphim.dev.praprabot.common.time.EventTimeline;
 import seraphim.dev.praprabot.confirmation.ConfirmationOutcome;
 import seraphim.dev.praprabot.confirmation.ConfirmationService;
@@ -44,6 +45,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -240,6 +242,44 @@ class TelegramUpdateHandlerTest {
         verify(preferences).replacePreferences(user, Set.of(), Set.of());
         verify(api).editMessageText(eq(500L), eq(1L), anyString(), any(InlineKeyboardMarkup.class));
         verify(api).answerCallbackQuery("cb-14", null);
+    }
+
+    @Test
+    void technicalFailureWhileFindingUserIsPropagatedAndNotMarkedProcessed() {
+        doThrow(new IllegalStateException("database unavailable"))
+                .when(users).findOrCreate(any());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> handler.handle(messageUpdate(20L, 500L, 100L, "/start")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("database unavailable");
+
+        verify(processedUpdates, never()).save(any());
+    }
+
+    @Test
+    void technicalFailureWhileConfirmingPairIsPropagatedAndNotMarkedProcessed() {
+        when(users.findOrCreate(any())).thenReturn(user);
+        doThrow(new IllegalStateException("confirmation failed"))
+                .when(confirmations).confirm(1L, 100L);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> handler.handle(callbackUpdate(21L, 500L, 100L, "confirm:100")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("confirmation failed");
+
+        verify(processedUpdates, never()).save(any());
+        verify(api, never()).answerCallbackQuery(eq("cb-21"), any());
+    }
+
+    @Test
+    void domainFailureIsHandledAndUpdateIsMarkedProcessed() {
+        doThrow(new NotRegisteredException()).when(users).findOrCreate(any());
+
+        handler.handle(messageUpdate(22L, 500L, 100L, "/start"));
+
+        verify(api).sendMessage(eq(500L), contains("не зарегистрирован"), isNull());
+        verify(processedUpdates).save(any(ProcessedUpdate.class));
     }
 
     private static TelegramUpdate messageUpdate(long updateId, long chatId, long userId, String text) {
